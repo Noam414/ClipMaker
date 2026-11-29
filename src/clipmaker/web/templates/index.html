@@ -46,6 +46,15 @@
         <option value="split">Split screen when two people don't fit</option>
       </select>
     </label>
+    <label class="layout">Caption style
+      <select id="caption_style">
+        <option value="bold">Bold (spoken word in yellow)</option>
+        <option value="box">Box</option>
+        <option value="pop">Pop (upper case)</option>
+        <option value="basic">Basic (no highlight)</option>
+      </select>
+    </label>
+    <label class="layout"><input type="checkbox" id="emoji"> Emoji above key words</label>
     <form id="upload">
       <strong>Drop a video here or choose a file</strong>
       <input type="file" id="file" name="file" accept="video/*">
@@ -100,6 +109,7 @@
       if (!file) return;
       $("go").disabled = true; $("error").textContent = "";
       const data = new FormData(); data.append("file", file); data.append("layout", $("layout").value);
+      data.append("caption_style", $("caption_style").value); data.append("emoji", $("emoji").checked);
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/projects");
       xhr.upload.onprogress = (e) => e.lengthComputable && show(`Uploading… ${Math.round(100 * e.loaded / e.total)}%`, e.loaded / e.total);
@@ -116,7 +126,8 @@
       $("go-link").disabled = true; $("error").textContent = "";
       show("Checking the link…", 0);
       const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                    body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value})});
+                                                    body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value,
+                                                                          caption_style: $("caption_style").value, emoji: $("emoji").checked})});
       const body = await r.json();
       if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; $("go-link").disabled = false; return; }
       poll(body.job_id, body.project_id);

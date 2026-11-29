@@ -48,7 +48,8 @@ M8 and M9 are later: start them only after M7 is deployed.
 - [x] Correct Hebrew right-to-left shaping, word order and punctuation (pixel test in `test_captions.py`)
 - [x] Keyword emphasis (color or scale) and optional emoji (symbol glyphs, D-009)
 - [x] Full-colour emoji as PNG overlays (Twemoji v16.0.1, CC-BY, attribution in README and the web footer; glyph fallback, D-033)
-- [ ] Colour emoji: pop-in animation and an "Emoji" switch in the web app
+- [x] Web app: "Caption style" and "Emoji" choices next to "Layout" on the home page (job options)
+- [ ] Colour emoji: pop-in animation (the glyphs had one)
 - [x] Progress bar and hook title card in the first 3 s (D-010)
 - [x] Zoom punch-ins on emphasis (D-011)
 - [x] Eval: account for punch-in zoom in the face-inside-crop metric

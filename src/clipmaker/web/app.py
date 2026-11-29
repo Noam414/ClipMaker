@@ -26,13 +26,22 @@ CHUNK = 1024 * 1024
 
 
 
-def _layout_options(layout: str) -> dict:
-    """Job options for the chosen layout; the default adds nothing (D-032)."""
+def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False) -> dict:
+    """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033);
+    defaults add nothing, so the job runs with the pipeline's own defaults."""
+    from clipmaker.captions import STYLES
     from clipmaker.pipeline import LAYOUTS
 
     if layout not in LAYOUTS:
         raise HTTPException(400, f"layout must be one of {list(LAYOUTS)}")
-    return {"layout": layout} if layout != "single" else {}
+    if caption_style not in STYLES:
+        raise HTTPException(400, f"caption_style must be one of {sorted(STYLES)}")
+    opts: dict = {"layout": layout} if layout != "single" else {}
+    if caption_style != "bold":
+        opts["caption_style"] = caption_style
+    if emoji:
+        opts["emoji"] = True
+    return opts
 
 def _safe_name(name: str) -> str:
     stem = re.sub(r"[^\w.\- ]+", "_", Path(name or "video").name, flags=re.UNICODE).strip(" .")
@@ -114,8 +123,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         return {"status": "ok", "version": __version__, "database": ping(engine)}
 
     @app.post("/api/projects", status_code=201)
-    def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single")) -> dict:
-        layout_opts = _layout_options(layout)
+    def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
+               caption_style: str = Form("bold"), emoji: bool = Form(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
         if ext not in VIDEO_EXTS:
@@ -147,8 +157,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
-                    layout: str = Body("single")) -> dict:
-        layout_opts = _layout_options(layout)
+                    layout: str = Body("single"), caption_style: str = Body("bold"),
+                    emoji: bool = Body(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of
 

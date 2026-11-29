@@ -127,3 +127,11 @@ def test_web_layout_option_reaches_the_job(tmp_path):
     app.state.worker.run_once()
     assert "layout" not in seen  # default adds no option
     assert 'id="layout"' in client.get("/").text
+    seen.clear()
+    r = client.post("/api/projects", files={"file": ("c.mp4", b"x", "video/mp4")},
+                    data={"caption_style": "pop", "emoji": "true"})
+    assert r.status_code == 201, r.text
+    app.state.worker.run_once()
+    assert seen.get("caption_style") == "pop" and seen.get("emoji") is True
+    assert client.post("/api/projects", files={"file": ("d.mp4", b"x", "video/mp4")},
+                       data={"caption_style": "neon"}).status_code == 400
