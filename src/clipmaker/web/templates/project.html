@@ -35,6 +35,7 @@
       font-weight: 700; cursor: pointer; }
     form.edit button:disabled { opacity: .5; cursor: wait; }
     .status { font-size: .85rem; }
+    footer.credits { max-width: 960px; margin: 24px auto; padding: 0 16px; font-size: 12px; opacity: .6; }
   </style>
 </head>
 <body>
@@ -92,6 +93,7 @@
       {% endfor %}
     </div>
   </main>
+  <footer class="credits">Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0.</footer>
   <script>
     // Edit a clip (M5): queue a re-render, then poll its job and reload when it's done.
     function watch(form, jobId) {

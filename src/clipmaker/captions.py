@@ -24,6 +24,7 @@ from clipmaker.segment import SENTENCE_END
 FONT = "DejaVu Sans"  # has Latin + Hebrew glyphs; libass falls back if missing
 FONT_SIZE = 84
 MARGIN_V = 420
+EMOJI_IMAGE_SCALE = 1.5  # colour emoji image size, as a multiple of the caption font size
 SPLIT_MARGIN_V = 860  # split screen: caption bottom at y=1060, just under the panel seam (960)
 
 
@@ -202,8 +203,12 @@ def _overlay_events(st: Style, width: int, height: int, title: str | None, title
 def write_ass(captions: list[Caption], path: Path, width: int = 1080, height: int = 1920,
               style: str | Style = "basic", keywords: bool = True, emoji: bool = False,
               title: str | None = None, title_seconds: float = 3.0,
-              progress_duration: float | None = None, margin_v: int | None = None) -> Path:
-    """`margin_v` overrides the style's bottom margin (split screen puts captions on the seam)."""
+              progress_duration: float | None = None, margin_v: int | None = None,
+              emoji_events: list[dict] | None = None) -> Path:
+    """`margin_v` overrides the style's bottom margin (split screen puts captions on the seam).
+    With an `emoji_events` list, emoji are not drawn as glyphs; instead one dict per emoji
+    (symbol, start, end, x = centre, bottom, size in output pixels) is appended to it, for
+    full-colour image overlays (D-033)."""
     st = STYLES[style] if isinstance(style, str) else style
     if margin_v is not None:
         st = replace(st, margin_v=margin_v)
@@ -234,7 +239,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             events = [(c.start, c.end, _render_words(shown, kw if keywords else None, st))]
         lines += [f"Dialogue: 0,{_ts(a)},{_ts(b)},Default,,0,0,0,,{t}" for a, b, t in events]
         sym = symbol_for(words[kw][2]) if emoji and kw is not None else None
-        if sym and c.end > max(words[kw][0], c.start):
+        if sym and c.end > max(words[kw][0], c.start) and emoji_events is not None:
+            emoji_events.append({"symbol": sym[0], "start": round(max(words[kw][0], c.start), 3),
+                                 "end": round(c.end, 3), "x": width // 2, "bottom": emoji_y,
+                                 "size": int(st.font_size * EMOJI_IMAGE_SCALE)})
+        elif sym and c.end > max(words[kw][0], c.start):
             glyph, colour = sym
             size = int(st.font_size * 1.9)
             tags = (f"\\an2\\pos({width // 2},{emoji_y})\\fs{size}\\c{colour}\\3c&H000000&\\bord5\\shad0"

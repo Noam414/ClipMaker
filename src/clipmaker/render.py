@@ -87,6 +87,30 @@ def _escape(path: Path) -> str:
     return str(Path(path).as_posix()).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
+@dataclass(frozen=True)
+class Overlay:
+    """A still image (e.g. a colour emoji PNG) shown at output time [start, end)."""
+    image: Path
+    x: int  # top-left corner on the 1080x1920 output
+    y: int
+    size: int
+    start: float
+    end: float
+
+
+def overlay_graph(base: str, overlays: list[Overlay], first_input: int = 1) -> str:
+    """filter_complex tail: draw each overlay (input `first_input + i`) on stream `[base]`
+    while it is enabled; ends in `[vout]`."""
+    parts, cur = [], base
+    for i, o in enumerate(overlays):
+        parts.append(f"[{first_input + i}:v]scale={o.size}:{o.size}:flags=lanczos,format=rgba[em{i}]")
+        parts.append(f"[{cur}][em{i}]overlay=x={o.x}:y={o.y}:eof_action=repeat"
+                     f":enable='between(t,{o.start:.3f},{o.end:.3f})'[ov{i}]")
+        cur = f"ov{i}"
+    parts.append(f"[{cur}]format=yuv420p[vout]")
+    return ";".join(parts)
+
+
 X264_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium")
 
 
@@ -101,7 +125,7 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
                 subtitles: Path | None = None, fonts_dir: Path | None = None,
                 ranges: list[list[float]] | None = None, xy: tuple[str, str] | None = None,
                 zoom: str | None = None, fps: float | None = None,
-                panels: list[Panel] | None = None) -> Path:
+                panels: list[Panel] | None = None, overlays: list[Overlay] | None = None) -> Path:
     """Cut [start, end) from src with re-encoding (not keyframe-snapped).
 
     With several source-time `ranges` inside [start, end], only those parts are
@@ -109,6 +133,7 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     `xy` crop expressions use t = source time - start (the crop runs before trimming).
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
     `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
+    `overlays` (colour emoji) are drawn last, on the output timeline.
     """
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -122,14 +147,22 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
             parts.append(f"[s{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
             parts.append(f"[0:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
             labels.append(f"[v{i}][a{i}]")
-        graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[vout]"
+        vlabel = "base" if overlays else "vout"
+        graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[{vlabel}]"
+        if overlays:
+            graph += ";" + overlay_graph("base", overlays)
         filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[ca]"]
+    elif overlays:
+        look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels)
+        graph = f"[0:v]{look}[base];" + overlay_graph("base", overlays)
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?"]
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
                                                 panels=panels)]
+    images = [a for o in overlays or [] for a in ("-i", str(o.image))]
     cmd = [
         ffmpeg, "-v", "error", "-y",
-        "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{max(end - start, 0.1):.3f}",
+        "-ss", f"{start:.3f}", "-i", str(src), *images, "-t", f"{max(end - start, 0.1):.3f}",
         *filter_args,
         "-c:v", "libx264", "-preset", x264_preset(), "-crf", "20",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000",

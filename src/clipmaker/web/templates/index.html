@@ -32,6 +32,7 @@
     li { padding: 8px 0; border-top: 1px solid #2c313c; }
     li a { color: var(--accent); }
     .score { color: var(--muted); font-size: .9em; }
+    footer.credits { max-width: 960px; margin: 24px auto; padding: 0 16px; font-size: 12px; opacity: .6; }
   </style>
 </head>
 <body>
@@ -70,6 +71,7 @@
     {% endif %}
     <p>Version {{ version }}</p>
   </main>
+  <footer class="credits">Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0.</footer>
   <script>
     const $ = (id) => document.getElementById(id);
     const form = $("upload"), fileInput = $("file");

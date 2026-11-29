@@ -162,8 +162,25 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     return result
 
 
+def emoji_overlays(events: list[dict]) -> list | None:
+    """Colour emoji image overlays for write_ass `emoji_events` (D-033); None when any
+    image can't be had, so the caller falls back to symbol glyphs for the whole clip."""
+    from clipmaker.keywords import TWEMOJI
+    from clipmaker.models import twemoji
+    from clipmaker.render import Overlay
+
+    out = []
+    for e in events:
+        image = twemoji(TWEMOJI.get(e["symbol"], ""))
+        if image is None:
+            return None
+        out.append(Overlay(image, e["x"] - e["size"] // 2, e["bottom"] - e["size"], e["size"],
+                           e["start"], e["end"]))
+    return out
+
+
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
-                  "hook_title", "progress_bar", "zoom", "layout")
+                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style")
 LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
 
 
@@ -184,7 +201,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
-         "layout": "single", **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
+         "layout": "single", "emoji_style": "color", **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     name = name or f"{clip['id']}.mp4"
     crop = center_crop(vinfo.width, vinfo.height)
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
@@ -198,16 +215,26 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     split = bool(plan and plan.panels)
     subs = None
     zoom_expr = None
+    overlays = None
     if o["captions"]:
         source_words = words if words is not None else all_words
         cw = remap_words(clip_words(source_words, clip["start"], clip["end"]), ranges)
         caps = group_words(cw, 0.0)
         if title is None:
             title = make_title(clip["text"]) if o["hook_title"] else ""
-        subs = write_ass(caps, Path(out_dir) / f"{Path(name).stem}.ass", style=o["caption_style"],
-                         keywords=o["keywords"], emoji=o["emoji"], title=title or None,
-                         progress_duration=output_duration(ranges) if o["progress_bar"] else None,
-                         margin_v=SPLIT_MARGIN_V if split else None)
+        ass_args = dict(style=o["caption_style"], keywords=o["keywords"], emoji=o["emoji"],
+                        title=title or None, margin_v=SPLIT_MARGIN_V if split else None,
+                        progress_duration=output_duration(ranges) if o["progress_bar"] else None)
+        ass_path = Path(out_dir) / f"{Path(name).stem}.ass"
+        events: list[dict] | None = [] if o["emoji"] and o["emoji_style"] == "color" else None
+        subs = write_ass(caps, ass_path, emoji_events=events, **ass_args)
+        overlays = emoji_overlays(events or [])
+        if events and overlays is None:  # an image is missing (offline?): symbol glyphs instead
+            subs = write_ass(caps, ass_path, **ass_args)
+        if events:  # output-time windows of the colour emoji
+            clip["emoji"] = [[e["symbol"], e["start"], e["end"]] for e in events]
+        clip["emoji_style"] = ("color" if events is not None and overlays is not None else "symbols") \
+            if o["emoji"] else None
         clip["title"] = title
         clip["progress_bar"] = o["progress_bar"]
         windows = punch_ins(caps) if o["zoom"] and not split else []  # no zoom across the seam
@@ -222,7 +249,8 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                 plan.crop if plan else crop, subtitles=subs,
                 ranges=[[a - off, b - off] for a, b in ranges],
                 xy=plan.filter_xy(s0) if plan else None,
-                zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None)
+                zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None,
+                overlays=overlays or None)
     clip["timings"] = {"reframe_seconds": round(t_render - t_clip, 3),
                        "encode_seconds": round(time.perf_counter() - t_caps, 3)}
     clip["output_duration"] = round(output_duration(ranges), 3)

@@ -119,3 +119,41 @@ def yunet() -> Path:
             path.unlink()
             raise RuntimeError(f"YuNet checksum mismatch: {digest}")
     return path
+
+
+# Full-colour emoji (M4, D-033): Twemoji 72x72 PNGs, graphics CC-BY 4.0 (attribution in the
+# README and the web footer), from the maintained jdecked/twemoji fork at a pinned tag.
+TWEMOJI_BASE = "https://raw.githubusercontent.com/jdecked/twemoji/v16.0.1/assets/72x72/"
+TWEMOJI_SHA256 = {
+    "2764": "68da7c6dc7d9c0456174f2575abe8f8abd52cde7a4017700579519173a8a4a34",   # red heart
+    "274c": "3dc3ebd43d1d85af678ac5a72b0305df7bcd20b621f95291d76b827f5e47d89f",   # cross mark
+    "26a0": "7a03a74a92cb2f04b7f3e0338f51a3c4dfc1491a8f046b722f8a951502a7740e",   # warning
+    "2b50": "427b7f8fbe46ce254c9950b28e5a370353c27d1f67d400c88c333a8f0ac3e599",   # star
+    "2705": "e3cc2f7251c41ff1f4b2e07a3ccd074d21288160fbd9893f0f0e4fc62d2c63c5",   # check mark button
+    "26a1": "954e52c6f49987daf74ad9341c55874ada731def069dd938842f170022aa2fc8",   # high voltage
+    "1f60a": "5dc76062acc5a80d95fdd823db908640d52dac05ad1a4899ab9e723bfa0bbbfb",  # smiling face
+}
+
+
+def twemoji(code: str) -> Path | None:
+    """Cached Twemoji PNG for a codepoint name such as "2764", or None if it can't be had
+    (unknown code, offline, checksum mismatch): callers then fall back to symbol glyphs."""
+    import hashlib
+    import logging
+
+    want = TWEMOJI_SHA256.get(code)
+    if want is None:
+        return None
+    path = models_dir() / "twemoji" / f"{code}.png"
+    try:
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _download(TWEMOJI_BASE + f"{code}.png", path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != want:
+                path.unlink()
+                raise RuntimeError(f"checksum mismatch: {digest}")
+        return path
+    except Exception as exc:  # emoji are decoration: never fail a clip over them
+        logging.getLogger(__name__).warning("Twemoji %s unavailable (%s); using symbol glyphs", code, exc)
+        return None

@@ -3,7 +3,8 @@
 At most one keyword per caption line, so emphasis stays meaningful. A word qualifies
 if it is a number, a strong/emotional word, or a hook word (see highlights.py); ties
 go to the higher class, then the longer word. Symbols come from glyphs that DejaVu
-Sans has (libass can't draw colour-bitmap emoji fonts), coloured in the ASS file. D-009.
+Sans has (libass can't draw colour-bitmap emoji fonts), coloured in the ASS file. D-009. By default they're drawn as full-colour Twemoji
+images instead (`TWEMOJI`, D-033), with these glyphs as the fallback.
 """
 from __future__ import annotations
 
@@ -30,6 +31,10 @@ SYMBOLS: list[tuple[set[str], str, str]] = [
      "⚡", "&H0000E5FF"),
     ({"happy", "fun", "funny", "smile", "שמח", "כיף"}, "☺", "&H0000E5FF"),
 ]
+
+# the matching full-colour Twemoji image (codepoint file name) for each symbol (D-033)
+TWEMOJI: dict[str, str] = {"❤": "2764", "✗": "274c", "⚠": "26a0", "★": "2b50", "✔": "2705",
+                           "⚡": "26a1", "☺": "1f60a"}
 
 
 def _norm(word: str) -> str:
