@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
@@ -24,6 +24,15 @@ TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CHUNK = 1024 * 1024
 
+
+
+def _layout_options(layout: str) -> dict:
+    """Job options for the chosen layout; the default adds nothing (D-032)."""
+    from clipmaker.pipeline import LAYOUTS
+
+    if layout not in LAYOUTS:
+        raise HTTPException(400, f"layout must be one of {list(LAYOUTS)}")
+    return {"layout": layout} if layout != "single" else {}
 
 def _safe_name(name: str) -> str:
     stem = re.sub(r"[^\w.\- ]+", "_", Path(name or "video").name, flags=re.UNICODE).strip(" .")
@@ -105,7 +114,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         return {"status": "ok", "version": __version__, "database": ping(engine)}
 
     @app.post("/api/projects", status_code=201)
-    def upload(request: Request, file: UploadFile = File(...)) -> dict:
+    def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single")) -> dict:
+        layout_opts = _layout_options(layout)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
         if ext not in VIDEO_EXTS:
@@ -132,11 +142,13 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                         s.commit()
                     raise HTTPException(413, "file too large")
                 out.write(chunk)
-        job = enqueue(engine, pid)
+        job = enqueue(engine, pid, layout_opts)
         return {"project_id": pid, "job_id": job.id, "name": Path(name).stem, "bytes": size}
 
     @app.post("/api/projects/link", status_code=201)
-    def import_link(request: Request, url: str = Body(...), rights: bool = Body(False)) -> dict:
+    def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
+                    layout: str = Body("single")) -> dict:
+        layout_opts = _layout_options(layout)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of
 
@@ -160,7 +172,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 s.commit()
                 pid = project.id
             project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
-            job = enqueue(engine, pid, {"source_url": url, "rights_confirmed": True})
+            job = enqueue(engine, pid, {"source_url": url, "rights_confirmed": True, **layout_opts})
             return {"project_id": pid, "job_id": job.id, "name": f"{platform.title()} video"}
         try:
             check_url(url)  # fail fast; the download re-checks every redirect
@@ -179,7 +191,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             s.commit()
             pid = project.id
         project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
-        job = enqueue(engine, pid, {"source_url": url})
+        job = enqueue(engine, pid, {"source_url": url, **layout_opts})
         return {"project_id": pid, "job_id": job.id, "name": Path(name).stem}
 
     @app.get("/api/jobs/{job_id}")

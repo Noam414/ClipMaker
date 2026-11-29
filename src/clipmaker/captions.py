@@ -15,7 +15,7 @@ seconds, and a progress bar along the bottom edge that fills over the clip. D-01
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from clipmaker.keywords import pick_keyword, symbol_for
@@ -24,6 +24,7 @@ from clipmaker.segment import SENTENCE_END
 FONT = "DejaVu Sans"  # has Latin + Hebrew glyphs; libass falls back if missing
 FONT_SIZE = 84
 MARGIN_V = 420
+SPLIT_MARGIN_V = 860  # split screen: caption bottom at y=1060, just under the panel seam (960)
 
 
 @dataclass
@@ -201,8 +202,11 @@ def _overlay_events(st: Style, width: int, height: int, title: str | None, title
 def write_ass(captions: list[Caption], path: Path, width: int = 1080, height: int = 1920,
               style: str | Style = "basic", keywords: bool = True, emoji: bool = False,
               title: str | None = None, title_seconds: float = 3.0,
-              progress_duration: float | None = None) -> Path:
+              progress_duration: float | None = None, margin_v: int | None = None) -> Path:
+    """`margin_v` overrides the style's bottom margin (split screen puts captions on the seam)."""
     st = STYLES[style] if isinstance(style, str) else style
+    if margin_v is not None:
+        st = replace(st, margin_v=margin_v)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}

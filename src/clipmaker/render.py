@@ -37,10 +37,31 @@ def crop_filter(crop: Crop, xy: tuple[str, str] | None = None) -> str:
     return f"crop={crop.w}:{crop.h}:{x}:{y}"
 
 
+Panel = tuple[Crop, tuple[str, str] | None]
+
+
+def panels_filter(panels: list[Panel]) -> str:
+    """Split screen (D-032): crop each panel from the same input, scale it to a 1080-wide
+    strip of equal height and stack the strips top to bottom into the 1080x1920 frame."""
+    n = len(panels)
+    h = OUT_H // n
+    parts = [f"split={n}" + "".join(f"[pin{i}]" for i in range(n))]
+    for i, (c, xy) in enumerate(panels):
+        parts.append(f"[pin{i}]{crop_filter(c, xy)},scale={OUT_W}:{h}:flags=lanczos,setsar=1[pout{i}]")
+    return ";".join(parts) + ";" + "".join(f"[pout{i}]" for i in range(n)) + f"vstack=inputs={n}"
+
+
+def frame_filter(crop: Crop, xy: tuple[str, str] | None = None,
+                 panels: list[Panel] | None = None) -> str:
+    """Source frame to the output picture: one (moving) crop, or stacked panels."""
+    return panels_filter(panels) if panels else crop_filter(crop, xy)
+
+
 def build_filter(crop: Crop, subtitles: Path | None = None, fonts_dir: Path | None = None,
                  xy: tuple[str, str] | None = None, with_crop: bool = True,
-                 zoom: str | None = None, fps: float | None = None) -> str:
-    chain = ([crop_filter(crop, xy)] if with_crop else []) + [f"scale={OUT_W}:{OUT_H}:flags=lanczos"]
+                 zoom: str | None = None, fps: float | None = None,
+                 panels: list[Panel] | None = None) -> str:
+    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={OUT_W}:{OUT_H}:flags=lanczos"]
     if zoom:
         chain.append(zoom_filter(zoom, fps))
     chain.append("setsar=1")
@@ -79,20 +100,22 @@ def x264_preset() -> str:
 def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
                 subtitles: Path | None = None, fonts_dir: Path | None = None,
                 ranges: list[list[float]] | None = None, xy: tuple[str, str] | None = None,
-                zoom: str | None = None, fps: float | None = None) -> Path:
+                zoom: str | None = None, fps: float | None = None,
+                panels: list[Panel] | None = None) -> Path:
     """Cut [start, end) from src with re-encoding (not keyframe-snapped).
 
     With several source-time `ranges` inside [start, end], only those parts are
     kept and joined (dead-air removal). Subtitles must be timed on the output timeline.
     `xy` crop expressions use t = source time - start (the crop runs before trimming).
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
+    `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
     """
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
     if ranges and len(ranges) > 1:
         look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps)
         n = len(ranges)
-        parts = [f"[0:v]{crop_filter(crop, xy)},split={n}" + "".join(f"[s{i}]" for i in range(n))]
+        parts = [f"[0:v]{frame_filter(crop, xy, panels)},split={n}" + "".join(f"[s{i}]" for i in range(n))]
         labels = []
         for i, (a, b) in enumerate(ranges):
             a, b = a - start, b - start
@@ -102,7 +125,8 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
         graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[vout]"
         filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[ca]"]
     else:
-        filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps)]
+        filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
+                                                panels=panels)]
     cmd = [
         ffmpeg, "-v", "error", "-y",
         "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{max(end - start, 0.1):.3f}",

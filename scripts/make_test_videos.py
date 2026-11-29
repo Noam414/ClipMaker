@@ -382,6 +382,7 @@ def main() -> None:
             "scene_cuts": [],
             "face_box_size": [220, 280],
             "face_track": track,
+            "speaker_faces": [[480, 420], [1440, 420]],
             "notes": "Two faces 960 px apart; face_track is the active speaker (segments carry 'speaker'). "
                      "The 9:16 crop should switch to whoever is talking.",
         }

@@ -10,18 +10,21 @@
    box stays inside the crop.
 4. Simplify the path to keyframes; ffmpeg's crop filter follows them through a
    piecewise-linear expression.
+5. Split screen (`layout="split"`, D-032): when two people don't fit one crop, each gets
+   a 1080x960 panel (stacked) with its own smoothed path along x, instead of cutting
+   between them.
 """
 from __future__ import annotations
 
 import logging
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from clipmaker.media import MediaError, require_tool
-from clipmaker.render import Crop
+from clipmaker.render import OUT_H, OUT_W, Crop
 
 log = logging.getLogger(__name__)
 
@@ -213,6 +216,7 @@ def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = No
             out.append(Box((lo + hi) / 2, (top + bot) / 2, hi - lo, bot - top))
         return out
     info["source"] = "speakers"
+    info["tracks"] = tracks
     who = pick_speaker([mouth_activity(frames, t) for t in tracks])
     info["switches"] = [i for i in range(1, len(who)) if who[i] != who[i - 1]]
     out = []
@@ -314,6 +318,11 @@ class Reframe:
     keys: list[tuple[float, float]]  # (source time, offset on the moving axis)
     axis: str                        # "x", "y" or "" (static)
     source: str = "none"             # "face", "speakers", "group", "skin" or "none"
+    panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
+
+    @property
+    def layout(self) -> str:
+        return "split" if self.panels else "single"
 
     def track(self) -> list[list[float]]:
         """clips.json crop_track: [[t, x, y, w, h], ...] in source time."""
@@ -329,26 +338,13 @@ class Reframe:
         expr = f"'{crop_expression(self.keys, t0)}'"
         return (expr, str(self.crop.y)) if self.axis == "x" else (str(self.crop.x), expr)
 
+    def panel_filters(self, t0: float) -> list[tuple[Crop, tuple[str, str]]]:
+        """render_clip `panels`: (crop, x/y expressions) per panel, top to bottom."""
+        return [(p.crop, p.filter_xy(t0)) for p in self.panels]
 
-def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
-                 cuts: list[float] = (), detector: FaceDetector | None = None) -> Reframe:
-    """Follow the subject inside [start, end); `base` is the centred crop window."""
-    axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
-    if not axis:
-        return Reframe(base, [(start, 0.0)], "")
-    times, frames, scale = sample_frames(src, start, end, src_w, src_h)
-    if not frames:
-        return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
-    info: dict = {}
-    frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
-    boxes = detect_subjects(frames, detector, info, crop_frac=frac)
-    centers = [None if b is None else (b.cx if axis == "x" else b.cy) / scale for b in boxes]
-    sizes = [None if b is None else (b.w if axis == "x" else b.h) / scale for b in boxes]
-    crop_len, frame_len = (base.w, src_w) if axis == "x" else (base.h, src_h)
-    # a change of speaker is a hard cut for the virtual camera, like a scene cut
-    switch_ts = [(times[i - 1] + times[i]) / 2 for i in info.get("switches", [])]
-    cuts = sorted([c for c in cuts if start < c < end] + switch_ts)
-    offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
+
+def _path_keys(start: float, end: float, times: list[float], offs: list[float],
+               cuts: list[float]) -> list[tuple[float, float]]:
     pts = [(start, offs[0])] + list(zip(times, offs)) + [(end, offs[-1])]
     # a cut is a jump: insert a point just before it so the linear segment doesn't pan
     for c in cuts:
@@ -358,6 +354,69 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
             if before and after:
                 pts += [(c - 0.001, before[-1][1]), (c, after[0][1])]
     pts.sort()
-    keys = simplify(pts, tol=2.0)
+    return simplify(pts, tol=2.0)
+
+
+SPLIT_FACE_SCALE = 4.0  # panel crop height = this x the (detected) face height: head and shoulders
+# face centre as a share of each panel's height, top panel first: the top face sits lower so the
+# hook title (y 250-360) stays clear of it; captions go on the seam between the two
+SPLIT_FACE_Y = (0.58, 0.42)
+
+
+def _filled(track: list[Box | None]) -> list[Box]:
+    seen = [j for j, b in enumerate(track) if b is not None]
+    return [b if b is not None else track[min(seen, key=lambda j: abs(j - i))]
+            for i, b in enumerate(track)]
+
+
+def split_panels(tracks: list[list[Box | None]], times: list[float], scale: float,
+                 src_w: int, src_h: int, start: float, end: float,
+                 cuts: list[float] = ()) -> list[Reframe]:
+    """Two stacked 1080x960 panels, one per person (the left one on top). Each panel crop
+    has the panel's 9:8 aspect, is sized to the bigger face and follows its person along x."""
+    people = sorted((_filled(t) for t in tracks[:2]), key=lambda t: np.median([b.cx for b in t]))
+    face_h = max(float(np.median([b.h for b in t])) for t in people) / scale
+    aspect = OUT_W / (OUT_H / 2)
+    h = min(max(SPLIT_FACE_SCALE * face_h, 0.4 * src_h), src_h, src_w / aspect)
+    h = int(h // 2 * 2)
+    w = int(round(h * aspect / 2) * 2)
+    panels = []
+    for t, fy in zip(people, SPLIT_FACE_Y):
+        cx = [b.cx / scale for b in t]
+        y = int(np.clip(np.median([b.cy for b in t]) / scale - fy * h, 0, src_h - h))
+        offs = camera_path(times, cx, [b.w / scale for b in t], w, src_w, cuts)
+        keys = _path_keys(start, end, times, offs, cuts)
+        panels.append(Reframe(Crop(int(keys[0][1]), y, w, h), keys, "x", "face"))
+    return panels
+
+
+def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
+                 cuts: list[float] = (), detector: FaceDetector | None = None,
+                 layout: str = "single") -> Reframe:
+    """Follow the subject inside [start, end); `base` is the centred crop window.
+
+    `layout="split"`: if two people are found who don't fit one crop, show both in
+    stacked panels (`Reframe.panels`); otherwise the usual single crop."""
+    axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
+    if not axis:
+        return Reframe(base, [(start, 0.0)], "")
+    times, frames, scale = sample_frames(src, start, end, src_w, src_h)
+    if not frames:
+        return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
+    info: dict = {}
+    frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
+    boxes = detect_subjects(frames, detector, info, crop_frac=frac)
+    scene_cuts = sorted(c for c in cuts if start < c < end)
+    if layout == "split" and info.get("source") == "speakers" and axis == "x":
+        panels = split_panels(info["tracks"], times, scale, src_w, src_h, start, end, scene_cuts)
+        return Reframe(panels[0].crop, panels[0].keys, "x", "split", panels)
+    centers = [None if b is None else (b.cx if axis == "x" else b.cy) / scale for b in boxes]
+    sizes = [None if b is None else (b.w if axis == "x" else b.h) / scale for b in boxes]
+    crop_len, frame_len = (base.w, src_w) if axis == "x" else (base.h, src_h)
+    # a change of speaker is a hard cut for the virtual camera, like a scene cut
+    switch_ts = [(times[i - 1] + times[i]) / 2 for i in info.get("switches", [])]
+    cuts = sorted(scene_cuts + switch_ts)
+    offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
+    keys = _path_keys(start, end, times, offs, cuts)
     found = any(b is not None for b in boxes)
     return Reframe(base, keys, axis, info.get("source", "none") if found else "none")

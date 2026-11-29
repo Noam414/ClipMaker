@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from clipmaker import __version__  # noqa: E402
-from clipmaker.metrics import aggregate, score_fixture  # noqa: E402
+from clipmaker.metrics import aggregate, contact_sheet, score_fixture, split_faces_rate  # noqa: E402
 from clipmaker.pipeline import run_pipeline  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "videos"
@@ -69,6 +69,18 @@ def main(argv: list[str] | None = None) -> int:
         if error:
             per_fixture[name]["error"] = error
         print(f"{name}: {json.dumps(per_fixture[name]['metrics'])}", flush=True)
+        if gt.get("speaker_faces") and not error:  # split-screen layout on the same input (D-032)
+            split_dir = RESULTS / "clips" / f"{name}_split"
+            try:
+                split = run_pipeline(FIXTURES / gt["file"], split_dir, language=gt.get("language"),
+                                     max_clips=1, layout="split")
+                rate = split_faces_rate(split["clips"], gt["speaker_faces"], gt.get("face_box_size"))
+                for c in split["clips"]:
+                    contact_sheet(split_dir / c["file"], RESULTS / "frames" / f"{name}_split" / f"{c['id']}.png")
+            except Exception as exc:
+                rate, per_fixture[name]["error"] = None, f"split: {type(exc).__name__}: {exc}"
+            per_fixture[name]["metrics"]["split_faces_inside_rate"] = None if rate is None else round(rate, 4)
+            print(f"{name} (split): split_faces_inside_rate={rate}", flush=True)
 
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -110,6 +110,8 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--no-progress-bar", action="store_true", help="no progress bar at the bottom")
     parser.add_argument("--no-zoom", action="store_true", help="no zoom punch-ins on strong key words")
     parser.add_argument("--static-crop", action="store_true", help="centre crop instead of following the speaker")
+    parser.add_argument("--layout", choices=("single", "split"), default="single",
+                        help="split: two people who don't fit one crop are shown in stacked panels")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
 
@@ -162,7 +164,7 @@ def _process(argv: list[str]) -> int:
                           caption_style=args.caption_style, keywords=not args.no_keywords,
                           emoji=args.emoji, hook_title=not args.no_title,
                           progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
-                          video_source=video_source)
+                          layout=args.layout, video_source=video_source)
     print(json.dumps({"clips": len(result["clips"]), "out": str(args.out)}))
     return 0
 

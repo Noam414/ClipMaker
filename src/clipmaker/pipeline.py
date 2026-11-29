@@ -33,6 +33,7 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  remove_dead_air: bool = True, reframe: bool = True,
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
+                 layout: str = "single",
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
@@ -116,7 +117,7 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
         all_words = [w for seg in result["transcript"]["segments"] for w in seg["words"]]
         opts = dict(remove_dead_air=remove_dead_air, captions=captions, reframe=reframe,
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
-                    hook_title=hook_title, progress_bar=progress_bar, zoom=zoom)
+                    hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout)
         local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
 
         def render_one(clip: dict) -> None:
@@ -162,7 +163,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
 
 
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
-                  "hook_title", "progress_bar", "zoom")
+                  "hook_title", "progress_bar", "zoom", "layout")
+LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
 
 
 def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
@@ -173,7 +175,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     time 0 is `off` in the source, and fill in its clips.json fields. Shared by the pipeline
     and by re-rendering an edited clip (M5): `words` replaces the transcript's words for the
     captions (edited text, source times) and `title` the automatic hook title."""
-    from clipmaker.captions import caption_keywords, clip_words, group_words, write_ass
+    from clipmaker.captions import SPLIT_MARGIN_V, caption_keywords, clip_words, group_words, write_ass
     from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
     from clipmaker.keywords import hook_title as make_title
     from clipmaker.reframe import plan_reframe
@@ -182,11 +184,18 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
-         **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
+         "layout": "single", **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     name = name or f"{clip['id']}.mp4"
     crop = center_crop(vinfo.width, vinfo.height)
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
         if o["remove_dead_air"] else [[clip["start"], clip["end"]]]
+    t_clip = time.perf_counter()
+    s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
+    plan = plan_reframe(src, s0, s1, vinfo.width, vinfo.height, crop,
+                        [c - off for c in clip_cuts], detector,
+                        layout=o["layout"] if o["layout"] in LAYOUTS else "single") if o["reframe"] else None
+    t_render = time.perf_counter()
+    split = bool(plan and plan.panels)
     subs = None
     zoom_expr = None
     if o["captions"]:
@@ -197,32 +206,32 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
             title = make_title(clip["text"]) if o["hook_title"] else ""
         subs = write_ass(caps, Path(out_dir) / f"{Path(name).stem}.ass", style=o["caption_style"],
                          keywords=o["keywords"], emoji=o["emoji"], title=title or None,
-                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
+                         progress_duration=output_duration(ranges) if o["progress_bar"] else None,
+                         margin_v=SPLIT_MARGIN_V if split else None)
         clip["title"] = title
         clip["progress_bar"] = o["progress_bar"]
-        windows = punch_ins(caps) if o["zoom"] else []
+        windows = punch_ins(caps) if o["zoom"] and not split else []  # no zoom across the seam
         zoom_expr = zoom_expression(windows)
         clip["punch_ins"] = [list(w) for w in windows]
         clip["punch_in_scale"] = PUNCH_IN_SCALE
         clip["captions_file"] = subs.name
         clip["caption_style"] = o["caption_style"]
         clip["caption_keywords"] = caption_keywords(caps) if (o["keywords"] or o["emoji"]) else []
-    t_clip = time.perf_counter()
-    s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
-    plan = plan_reframe(src, s0, s1, vinfo.width, vinfo.height, crop,
-                        [c - off for c in clip_cuts], detector) if o["reframe"] else None
-    t_render = time.perf_counter()
+    t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,
                 plan.crop if plan else crop, subtitles=subs,
                 ranges=[[a - off, b - off] for a, b in ranges],
                 xy=plan.filter_xy(s0) if plan else None,
-                zoom=zoom_expr, fps=vinfo.fps)
+                zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None)
     clip["timings"] = {"reframe_seconds": round(t_render - t_clip, 3),
-                       "encode_seconds": round(time.perf_counter() - t_render, 3)}
+                       "encode_seconds": round(time.perf_counter() - t_caps, 3)}
     clip["output_duration"] = round(output_duration(ranges), 3)
     clip["file"] = name
     clip["kept_ranges"] = ranges
     track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
     clip["crop_track"] = [[round(row[0] + off, 3), *row[1:]] for row in track]
     clip["reframe"] = f"follow-{plan.axis}:{plan.source}" if plan and plan.axis else "static"
+    clip["layout"] = "split" if split else "single"
+    if split:  # one source-time crop track per panel, top to bottom
+        clip["panel_tracks"] = [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
     return clip

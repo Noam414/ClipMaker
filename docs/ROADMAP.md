@@ -39,7 +39,7 @@ M8 and M9 are later: start them only after M7 is deployed.
 - [x] Reset the camera path at scene cuts (with face tracking)
 - [x] Eval fixture with a real-looking face, so YuNet itself is exercised (not only the skin fallback)
 - [x] Multiple speakers: follow the active speaker (lower-face motion), or frame the group when everyone fits (D-007)
-- [ ] Split-screen layout option for two speakers who don't fit one crop
+- [x] Split-screen layout option for two speakers who don't fit one crop (`--layout split`, web "Layout" select, D-032)
 - [ ] Active speaker from audio too (voice/diarization), for faces that barely move
 - [x] Eval: face-inside-crop rate, scene-cut precision and recall
 

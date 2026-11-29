@@ -16,6 +16,8 @@
     form { background: var(--panel); border: 2px dashed #2c313c; border-radius: 12px; padding: 24px; text-align: center; }
     form.link { margin-top: 12px; border-style: solid; }
     label.rights { display: block; margin: 8px 0; font-size: 14px; }
+    label.layout { display: block; margin: 0 0 12px; font-size: 14px; }
+    label.layout select { margin-left: 6px; font: inherit; }
     input[type=url] { display: block; width: 100%; box-sizing: border-box; margin: 12px 0; padding: 10px; border-radius: 8px;
                       border: 1px solid #2c313c; background: transparent; color: inherit; font: inherit; }
     form.drag { border-color: var(--accent); }
@@ -37,6 +39,12 @@
     <h1>Clip<span>Maker</span></h1>
     <p>Turn long videos into short vertical clips. Upload a video and ClipMaker finds the best moments,
        reframes them to 9:16 and adds captions.</p>
+    <label class="layout">Layout
+      <select id="layout">
+        <option value="single">Follow the speaker</option>
+        <option value="split">Split screen when two people don't fit</option>
+      </select>
+    </label>
     <form id="upload">
       <strong>Drop a video here or choose a file</strong>
       <input type="file" id="file" name="file" accept="video/*">
@@ -89,7 +97,7 @@
     function upload(file) {
       if (!file) return;
       $("go").disabled = true; $("error").textContent = "";
-      const data = new FormData(); data.append("file", file);
+      const data = new FormData(); data.append("file", file); data.append("layout", $("layout").value);
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/projects");
       xhr.upload.onprogress = (e) => e.lengthComputable && show(`Uploading… ${Math.round(100 * e.loaded / e.total)}%`, e.loaded / e.total);
@@ -106,7 +114,7 @@
       $("go-link").disabled = true; $("error").textContent = "";
       show("Checking the link…", 0);
       const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                    body: JSON.stringify({url: $("url").value, rights: $("rights").checked})});
+                                                    body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value})});
       const body = await r.json();
       if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; $("go-link").disabled = false; return; }
       poll(body.job_id, body.project_id);

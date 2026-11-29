@@ -163,6 +163,31 @@ def face_inside_rate(clips: list[dict], face_track: list[list[float]] | None,
     return inside / total if total else None
 
 
+def split_faces_rate(clips: list[dict], faces: list[list[float]] | None,
+                     face_box: list[float] | None, step: float = 0.5) -> float | None:
+    """Split screen (D-032): share of (sample time, person) pairs where that person's face box
+    sits fully inside its own panel (people ordered left to right, panels top to bottom).
+    `faces` are static face centres. A clip that isn't split counts as all misses."""
+    if not clips or not faces or not face_box:
+        return None
+    fw, fh = face_box
+    faces = sorted(faces)
+    total = inside = 0
+    for c in clips:
+        panels = c.get("panel_tracks") or []
+        for a, b in c.get("kept_ranges") or [[c["start"], c["end"]]]:
+            t = a
+            while t <= b:
+                for i, (cx, cy) in enumerate(faces):
+                    total += 1
+                    if i < len(panels):
+                        x, y, w, h = _interp_track(panels[i], t)
+                        inside += (cx - fw / 2 >= x - 1 and cx + fw / 2 <= x + w + 1
+                                   and cy - fh / 2 >= y - 1 and cy + fh / 2 <= y + h + 1)
+                t += step
+    return inside / total if total else None
+
+
 # ------------------------------------------------------------ output checks
 def check_output(path: Path) -> dict:
     from clipmaker.media import MediaError, probe
@@ -283,7 +308,8 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
 
 def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
-            "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute"]
+            "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
+            "split_faces_inside_rate"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),
                      "errors": sum(1 for r in per_fixture.values() if r.get("error"))}
