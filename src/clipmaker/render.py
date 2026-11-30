@@ -101,21 +101,46 @@ def _escape(path: Path) -> str:
 class Overlay:
     """A still image (e.g. a colour emoji PNG) shown at output time [start, end)."""
     image: Path
-    x: int  # top-left corner on the 1080x1920 output
+    x: int  # top-left corner on the output frame, at full size
     y: int
     size: int
     start: float
     end: float
+    pop: bool = True  # pop-in: grow from 40 % to 115 % and settle at 100 % (like the glyphs)
+
+
+# pop-in scale over the overlay's own time t (s): 0.40 -> 1.15 in 160 ms, -> 1.00 at 260 ms
+POP_SCALE = "if(lt(t,0.16),0.4+0.75*t/0.16,if(lt(t,0.26),1.15-1.5*(t-0.16),1))"
+
+
+def overlay_inputs(overlays: list[Overlay], fps: float | None = None) -> list[str]:
+    """ffmpeg input args for the overlays: a popping image is a looped still lasting its
+    window (so it can be rescaled per frame); a static one is a single frame."""
+    rate = f"{fps:.6g}" if fps and fps > 0 else "30"
+    args: list[str] = []
+    for o in overlays:
+        if o.pop:
+            args += ["-loop", "1", "-framerate", rate, "-t", f"{max(o.end - o.start, 0.05):.3f}"]
+        args += ["-i", str(o.image)]
+    return args
 
 
 def overlay_graph(base: str, overlays: list[Overlay], first_input: int = 1) -> str:
     """filter_complex tail: draw each overlay (input `first_input + i`) on stream `[base]`
-    while it is enabled; ends in `[vout]`."""
+    while it is enabled; ends in `[vout]`. A popping overlay grows about its bottom centre."""
     parts, cur = [], base
     for i, o in enumerate(overlays):
-        parts.append(f"[{first_input + i}:v]scale={o.size}:{o.size}:flags=lanczos,format=rgba[em{i}]")
-        parts.append(f"[{cur}][em{i}]overlay=x={o.x}:y={o.y}:eof_action=repeat"
-                     f":enable='between(t,{o.start:.3f},{o.end:.3f})'[ov{i}]")
+        win = f"enable='between(t,{o.start:.3f},{o.end:.3f})'"
+        if o.pop:
+            k = POP_SCALE
+            parts.append(f"[{first_input + i}:v]format=rgba,scale=w='max(2,{o.size}*{k})':h='max(2,{o.size}*{k})'"
+                         f":eval=frame:flags=bilinear,setpts=PTS+{o.start:.3f}/TB[em{i}]")
+            cx, bottom = o.x + o.size // 2, o.y + o.size
+            parts.append(f"[{cur}][em{i}]overlay=x='{cx}-overlay_w/2':y='{bottom}-overlay_h'"
+                         f":eval=frame:eof_action=pass:{win}[ov{i}]")
+        else:
+            parts.append(f"[{first_input + i}:v]scale={o.size}:{o.size}:flags=lanczos,format=rgba[em{i}]")
+            parts.append(f"[{cur}][em{i}]overlay=x={o.x}:y={o.y}:eof_action=repeat:{win}[ov{i}]")
         cur = f"ov{i}"
     parts.append(f"[{cur}]format=yuv420p[vout]")
     return ";".join(parts)
@@ -171,7 +196,7 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
                                                 panels=panels, size=size)]
-    images = [a for o in overlays or [] for a in ("-i", str(o.image))]
+    images = overlay_inputs(overlays or [], fps)
     cmd = [
         ffmpeg, "-v", "error", "-y",
         "-ss", f"{start:.3f}", "-i", str(src), *images, "-t", f"{max(end - start, 0.1):.3f}",
