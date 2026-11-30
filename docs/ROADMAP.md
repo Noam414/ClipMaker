@@ -3,6 +3,11 @@
 The nightly agent ticks items as they're completed and may split, reorder or add
 items, with a note in `DECISIONS.md` when the change is significant. Work top-down.
 
+**Priority (owner, 2026-11-30): 5 website designs at the end of the core work.** Once the remaining
+"brain" items are done (unchecked items in M2, M3, M4 and M6 brand kit), do milestone **M6.5** below:
+deliver 5 attractive, clearly different designs for the website for the owner to choose from. The current
+site looks too basic. Do M6.5 before the remaining M6 items (self-hosting docs, auth) and before M8/M9.
+
 **Priority (owner, 2026-11-22): next run starts with the YouTube bot-check research item in M5.5** (search GitHub for
 tools that get yt-dlp past YouTube's "confirm you're not a bot" block on server IPs). Then continue as below.
 
@@ -93,6 +98,12 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] Performance: caching transcripts (audio hash + settings, `CLIPMAKER_TRANSCRIPT_CACHE_HOURS`, expires with the projects on the server; D-035) (parallel rendering moved to M5.5)
 - [ ] Docs for self-hosting (the image itself is in M7)
 - [ ] Basic auth and multiple users
+
+## M6.5: Website redesign — 5 designs for the owner to choose (owner request 2026-11-30)
+Start after the remaining M2–M4 items and the M6 brand kit. Split across nights if needed.
+- [ ] Design 1–5 as static mockups in `docs/design/<n>-<name>/`: the home page (upload, link, job options), the project page (clip gallery with real clips/posters from the eval) and a phone view. Each design has its own name, colour palette, typography (free fonts with open licences, self-hosted, no font CDNs that phone home), layout and mood, e.g. dark studio, bright and playful, minimal editorial, bold creator-style, glass/gradient. ClipMaker's own identity only: no OpusClip names, layouts, copy or assets
+- [ ] Screenshots (desktop + phone) of each design committed as small PNGs (well under 5 MB in total) and a comparison page `docs/design/README.md`; show them in the PR description; add a NEEDS_HUMAN item "pick a design (1–5), or mix parts of several"
+- [ ] After the owner picks: implement the chosen design in `web/templates` (both pages, mobile-friendly, accessible contrast), keeping all existing features and tests green; Playwright screenshots in the log
 
 ## M7: Deployment on the Oracle Cloud free tier (D-013, H-002)
 - [x] Pick hosting: Oracle Cloud Always Free, Ampere A1 (2 ARM cores, 12 GB RAM, 200 GB disk), SQLite on the server's disk to start
