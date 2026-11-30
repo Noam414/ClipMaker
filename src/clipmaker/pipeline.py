@@ -33,7 +33,7 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  remove_dead_air: bool = True, reframe: bool = True,
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
-                 layout: str = "single",
+                 layout: str = "single", aspect: str = "9:16",
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
@@ -117,7 +117,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
         all_words = [w for seg in result["transcript"]["segments"] for w in seg["words"]]
         opts = dict(remove_dead_air=remove_dead_air, captions=captions, reframe=reframe,
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
-                    hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout)
+                    hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
+                    aspect=aspect)
         local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
 
         def render_one(clip: dict) -> None:
@@ -180,7 +181,7 @@ def emoji_overlays(events: list[dict]) -> list | None:
 
 
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
-                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style")
+                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect")
 LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
 
 
@@ -196,14 +197,19 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
     from clipmaker.keywords import hook_title as make_title
     from clipmaker.reframe import plan_reframe
-    from clipmaker.render import center_crop, render_clip
+    from clipmaker.render import ASPECTS, center_crop, output_size, render_clip
     from clipmaker.trim import kept_ranges, output_duration, remap_words
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
-         "layout": "single", "emoji_style": "color", **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
+         "layout": "single", "emoji_style": "color", "aspect": "9:16",
+         **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     name = name or f"{clip['id']}.mp4"
-    crop = center_crop(vinfo.width, vinfo.height)
+    aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
+    out_w, out_h = output_size(aspect)
+    if aspect != "9:16":  # the split panels are 9:8 halves of a 9:16 frame (D-032)
+        o["layout"] = "single"
+    crop = center_crop(vinfo.width, vinfo.height, out_w, out_h)
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
         if o["remove_dead_air"] else [[clip["start"], clip["end"]]]
     t_clip = time.perf_counter()
@@ -227,6 +233,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
         ass_path = Path(out_dir) / f"{Path(name).stem}.ass"
         events: list[dict] | None = [] if o["emoji"] and o["emoji_style"] == "color" else None
+        ass_args.update(width=out_w, height=out_h)
         subs = write_ass(caps, ass_path, emoji_events=events, **ass_args)
         overlays = emoji_overlays(events or [])
         if events and overlays is None:  # an image is missing (offline?): symbol glyphs instead
@@ -250,7 +257,9 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                 ranges=[[a - off, b - off] for a, b in ranges],
                 xy=plan.filter_xy(s0) if plan else None,
                 zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None,
-                overlays=overlays or None)
+                overlays=overlays or None, size=(out_w, out_h))
+    clip["aspect"] = aspect
+    clip["width"], clip["height"] = out_w, out_h
     clip["timings"] = {"reframe_seconds": round(t_render - t_clip, 3),
                        "encode_seconds": round(time.perf_counter() - t_caps, 3)}
     clip["output_duration"] = round(output_duration(ranges), 3)

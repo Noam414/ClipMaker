@@ -1,4 +1,5 @@
-"""Render clips with ffmpeg: frame-accurate cut, crop to 9:16, scale to 1080x1920."""
+"""Render clips with ffmpeg: frame-accurate cut, crop to the output aspect ratio (9:16 by
+default, or 1:1 / 16:9, M6) and scale to the output size (1080x1920 for 9:16)."""
 from __future__ import annotations
 
 import os
@@ -9,6 +10,13 @@ from pathlib import Path
 from clipmaker.media import MediaError, require_tool
 
 OUT_W, OUT_H = 1080, 1920
+# M6 (D-034): output aspect ratio -> output size. 9:16 stays the default everywhere.
+ASPECTS: dict[str, tuple[int, int]] = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}
+
+
+def output_size(aspect: str | None) -> tuple[int, int]:
+    """(width, height) for an aspect name; unknown or empty means 9:16."""
+    return ASPECTS.get(aspect or "9:16", (OUT_W, OUT_H))
 
 
 @dataclass(frozen=True)
@@ -60,10 +68,12 @@ def frame_filter(crop: Crop, xy: tuple[str, str] | None = None,
 def build_filter(crop: Crop, subtitles: Path | None = None, fonts_dir: Path | None = None,
                  xy: tuple[str, str] | None = None, with_crop: bool = True,
                  zoom: str | None = None, fps: float | None = None,
-                 panels: list[Panel] | None = None) -> str:
-    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={OUT_W}:{OUT_H}:flags=lanczos"]
+                 panels: list[Panel] | None = None,
+                 size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+    w, h = size
+    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={w}:{h}:flags=lanczos"]
     if zoom:
-        chain.append(zoom_filter(zoom, fps))
+        chain.append(zoom_filter(zoom, fps, size))
     chain.append("setsar=1")
     if subtitles is not None:
         chain.append(f"subtitles=filename='{_escape(subtitles)}'" + (f":fontsdir='{_escape(fonts_dir)}'" if fonts_dir else ""))
@@ -74,12 +84,12 @@ def build_filter(crop: Crop, subtitles: Path | None = None, fonts_dir: Path | No
 ZOOM_ANCHOR_Y = 0.35  # zoom towards the upper part of the frame, where faces usually are
 
 
-def zoom_filter(zoom: str, fps: float | None = None) -> str:
-    """Per-frame zoom (punch-ins) on the 1080x1920 frame. `zoom` is an expression of
+def zoom_filter(zoom: str, fps: float | None = None, size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+    """Per-frame zoom (punch-ins) on the output frame (`size`, 1080x1920 by default). `zoom` is an expression of
     `it`, the output time in seconds; the frame scales about (centre, 35 % height)."""
     rate = f"{fps:.6g}" if fps and fps > 0 else "30"
     return (f"zoompan=z='{zoom}':x='0.5*iw*(1-1/zoom)':y='{ZOOM_ANCHOR_Y}*ih*(1-1/zoom)'"
-            f":d=1:s={OUT_W}x{OUT_H}:fps={rate}")
+            f":d=1:s={size[0]}x{size[1]}:fps={rate}")
 
 
 def _escape(path: Path) -> str:
@@ -125,7 +135,8 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
                 subtitles: Path | None = None, fonts_dir: Path | None = None,
                 ranges: list[list[float]] | None = None, xy: tuple[str, str] | None = None,
                 zoom: str | None = None, fps: float | None = None,
-                panels: list[Panel] | None = None, overlays: list[Overlay] | None = None) -> Path:
+                panels: list[Panel] | None = None, overlays: list[Overlay] | None = None,
+                size: tuple[int, int] = (OUT_W, OUT_H)) -> Path:
     """Cut [start, end) from src with re-encoding (not keyframe-snapped).
 
     With several source-time `ranges` inside [start, end], only those parts are
@@ -134,11 +145,12 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
     `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
     `overlays` (colour emoji) are drawn last, on the output timeline.
+    `size` is the output (width, height); `crop` must have the same aspect ratio.
     """
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
     if ranges and len(ranges) > 1:
-        look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps)
+        look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps, size=size)
         n = len(ranges)
         parts = [f"[0:v]{frame_filter(crop, xy, panels)},split={n}" + "".join(f"[s{i}]" for i in range(n))]
         labels = []
@@ -153,12 +165,12 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
             graph += ";" + overlay_graph("base", overlays)
         filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[ca]"]
     elif overlays:
-        look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels)
+        look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels, size=size)
         graph = f"[0:v]{look}[base];" + overlay_graph("base", overlays)
         filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?"]
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
-                                                panels=panels)]
+                                                panels=panels, size=size)]
     images = [a for o in overlays or [] for a in ("-i", str(o.image))]
     cmd = [
         ffmpeg, "-v", "error", "-y",

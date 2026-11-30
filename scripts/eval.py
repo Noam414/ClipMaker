@@ -25,7 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from clipmaker import __version__  # noqa: E402
-from clipmaker.metrics import aggregate, contact_sheet, score_fixture, split_faces_rate  # noqa: E402
+from clipmaker.metrics import (aggregate, check_output, contact_sheet, face_inside_rate,  # noqa: E402
+                               score_fixture, split_faces_rate)
+
+ASPECT_FIXTURE = "podcast_landscape"  # M6 (D-034): also rendered as 1:1 and 16:9, one clip each
 from clipmaker.pipeline import run_pipeline  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "videos"
@@ -38,6 +41,31 @@ def _git_sha() -> str | None:
                               capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
         return None
+
+
+def _aspect_metrics(name: str, gt: dict) -> dict:
+    """1:1 and 16:9 renders of one clip: output validity (size, audio, duration) and the
+    face-inside-crop rate, both pooled over the two aspects."""
+    valid, faces = [], []
+    for aspect in ("1:1", "16:9"):
+        out = RESULTS / "clips" / f"{name}_{aspect.replace(':', 'x')}"
+        try:
+            res = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"),
+                               max_clips=1, aspect=aspect)
+        except Exception as exc:
+            print(f"{name} ({aspect}): {type(exc).__name__}: {exc}", flush=True)
+            valid.append(0.0)
+            continue
+        for c in res["clips"]:
+            valid.append(1.0 if check_output(out / c["file"], (c["width"], c["height"]))["valid"] else 0.0)
+            contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_{aspect.replace(':', 'x')}" / f"{c['id']}.png")
+        rate = face_inside_rate(res["clips"], gt.get("face_track"), gt.get("face_box_size"))
+        if rate is not None:
+            faces.append(rate)
+    m = {"aspect_valid_rate": round(sum(valid) / len(valid), 4) if valid else None,
+         "aspect_face_inside_rate": round(sum(faces) / len(faces), 4) if faces else None}
+    print(f"{name} (1:1 + 16:9): {json.dumps(m)}", flush=True)
+    return m
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
                 rate, per_fixture[name]["error"] = None, f"split: {type(exc).__name__}: {exc}"
             per_fixture[name]["metrics"]["split_faces_inside_rate"] = None if rate is None else round(rate, 4)
             print(f"{name} (split): split_faces_inside_rate={rate}", flush=True)
+        if name == ASPECT_FIXTURE and not error:
+            per_fixture[name]["metrics"].update(_aspect_metrics(name, gt))
 
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -189,7 +189,9 @@ def split_faces_rate(clips: list[dict], faces: list[list[float]] | None,
 
 
 # ------------------------------------------------------------ output checks
-def check_output(path: Path) -> dict:
+def check_output(path: Path, size: tuple[int, int] = (1080, 1920)) -> dict:
+    """ffprobe passes, the expected output `size` (1080x1920 unless another aspect was
+    chosen), audio present, duration within limits."""
     from clipmaker.media import MediaError, probe
 
     try:
@@ -197,7 +199,7 @@ def check_output(path: Path) -> dict:
     except MediaError as exc:
         return {"valid": False, "reason": str(exc)[:200]}
     problems = []
-    if (info.width, info.height) != (1080, 1920):
+    if (info.width, info.height) != tuple(size):
         problems.append(f"size {info.width}x{info.height}")
     if not info.has_audio:
         problems.append("no audio")
@@ -293,7 +295,7 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
         rep = {"start": c["start"], "end": c["end"]}
         if c.get("file"):
             path = out_dir / c["file"]
-            rep.update(check_output(path))
+            rep.update(check_output(path, (c.get("width", 1080), c.get("height", 1920))))
             if frames_dir is not None and path.is_file():
                 contact_sheet(path, frames_dir / (Path(c["file"]).stem + ".png"))
         clip_reports.append(rep)
@@ -309,7 +311,7 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
 def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
             "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
-            "split_faces_inside_rate"]
+            "split_faces_inside_rate", "aspect_valid_rate", "aspect_face_inside_rate"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),
                      "errors": sum(1 for r in per_fixture.values() if r.get("error"))}

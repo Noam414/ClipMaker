@@ -88,7 +88,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] End-to-end test of the web flow (headless browser) on fixtures (`tests/test_e2e_web.py`, Playwright)
 
 ## M6: Polish
-- [ ] Aspect ratio options (9:16, 1:1, 16:9)
+- [x] Aspect ratio options (9:16, 1:1, 16:9): `--aspect`, web "Aspect ratio" select, captions scaled to the frame, eval `aspect_valid_rate`/`aspect_face_inside_rate` (D-034)
 - [ ] Brand kit: font, colors, logo watermark
 - [ ] Performance: caching transcripts (parallel rendering moved to M5.5)
 - [ ] Docs for self-hosting (the image itself is in M7)

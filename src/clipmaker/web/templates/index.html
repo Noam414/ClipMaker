@@ -39,7 +39,14 @@
   <main>
     <h1>Clip<span>Maker</span></h1>
     <p>Turn long videos into short vertical clips. Upload a video and ClipMaker finds the best moments,
-       reframes them to 9:16 and adds captions.</p>
+       reframes them to 9:16 (or square / landscape) and adds captions.</p>
+    <label class="layout">Aspect ratio
+      <select id="aspect">
+        <option value="9:16">9:16 vertical (TikTok, Reels, Shorts)</option>
+        <option value="1:1">1:1 square</option>
+        <option value="16:9">16:9 landscape</option>
+      </select>
+    </label>
     <label class="layout">Layout
       <select id="layout">
         <option value="single">Follow the speaker</option>
@@ -110,6 +117,7 @@
       $("go").disabled = true; $("error").textContent = "";
       const data = new FormData(); data.append("file", file); data.append("layout", $("layout").value);
       data.append("caption_style", $("caption_style").value); data.append("emoji", $("emoji").checked);
+      data.append("aspect", $("aspect").value);
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/projects");
       xhr.upload.onprogress = (e) => e.lengthComputable && show(`Uploading… ${Math.round(100 * e.loaded / e.total)}%`, e.loaded / e.total);
@@ -127,7 +135,8 @@
       show("Checking the link…", 0);
       const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
                                                     body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value,
-                                                                          caption_style: $("caption_style").value, emoji: $("emoji").checked})});
+                                                                          caption_style: $("caption_style").value, emoji: $("emoji").checked,
+                                                                          aspect: $("aspect").value})});
       const body = await r.json();
       if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; $("go-link").disabled = false; return; }
       poll(body.job_id, body.project_id);

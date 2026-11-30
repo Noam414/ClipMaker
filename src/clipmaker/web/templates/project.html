@@ -66,7 +66,7 @@
     <div class="grid">
       {% for c in clips %}
       <article class="card" id="{{ c.key }}">
-        {% if c.file %}<video controls preload="metadata" playsinline src="/media/{{ project.id }}/{{ c.file }}"></video>{% endif %}
+        {% if c.file %}<video controls preload="metadata" playsinline{% if c.data.get("width") and c.data.get("height") %} style="aspect-ratio: {{ c.data["width"] }} / {{ c.data["height"] }}"{% endif %} src="/media/{{ project.id }}/{{ c.file }}"></video>{% endif %}
         <div class="body">
           <div class="top"><span class="score">{{ "%.0f"|format(c.score * 100) }}</span>
             <span class="muted">{{ c.key }} · {{ "%.1f"|format(c.data.get("output_duration", c.end - c.start)) }} s · {{ "%d:%02d"|format((c.start // 60)|int, (c.start % 60)|int) }}</span></div>

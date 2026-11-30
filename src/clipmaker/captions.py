@@ -179,6 +179,25 @@ TITLE_Y = 250  # top of the title card; clear of the platform UI at the very top
 PROGRESS_H = 14
 
 
+FULL_H = 1920  # the styles are designed for a 1080x1920 frame
+
+
+def fit_style(st: Style, height: int) -> Style:
+    """Shorter frames (1:1, 16:9; M6): the bottom margin shrinks with the frame height so
+    captions stay in the lower part, and the text shrinks less (to 75 % at 1080 tall),
+    so it stays readable on a phone."""
+    if height >= FULL_H:
+        return st
+    k = height / FULL_H
+    fk = max(k, 0.75)
+    return replace(st, font_size=int(round(st.font_size * fk)), outline_w=round(st.outline_w * fk, 1),
+                   shadow=round(st.shadow * fk, 1), margin_v=int(round(st.margin_v * k)))
+
+
+def _title_y(height: int) -> int:
+    return TITLE_Y if height >= FULL_H else int(round(TITLE_Y * height / FULL_H))
+
+
 def _overlay_events(st: Style, width: int, height: int, title: str | None, title_seconds: float,
                     progress_duration: float | None) -> list[str]:
     out = []
@@ -186,7 +205,7 @@ def _overlay_events(st: Style, width: int, height: int, title: str | None, title
     if title:
         end = min(title_seconds, progress_duration) if progress_duration else title_seconds
         size = int(st.font_size * 0.8)
-        tags = (f"\\an8\\pos({width // 2},{TITLE_Y})\\fs{size}\\b1\\q0\\c&H101010&\\3c{accent}\\4c&H000000&"
+        tags = (f"\\an8\\pos({width // 2},{_title_y(height)})\\fs{size}\\b1\\q0\\c&H101010&\\3c{accent}\\4c&H000000&"
                 f"\\bord18\\shad0\\fad(120,250)")
         text = _escape(title.upper() if st.uppercase else title)
         # BorderStyle 3 (opaque box) from the second style, so the card has a solid background
@@ -212,6 +231,7 @@ def write_ass(captions: list[Caption], path: Path, width: int = 1080, height: in
     st = STYLES[style] if isinstance(style, str) else style
     if margin_v is not None:
         st = replace(st, margin_v=margin_v)
+    st = fit_style(st, height)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
