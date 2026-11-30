@@ -70,6 +70,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
 
         result["transcript"] = run_asr(input_path, language=language).to_dict()
     result["timings"]["transcribe_seconds"] = round(time.perf_counter() - t0, 3) if info_ok else None
+    if result["transcript"] and result["transcript"].get("cached"):
+        result["timings"]["transcript_cached"] = True
     if result["transcript"]:
         from dataclasses import asdict as _asdict
 

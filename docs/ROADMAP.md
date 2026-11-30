@@ -90,7 +90,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 ## M6: Polish
 - [x] Aspect ratio options (9:16, 1:1, 16:9): `--aspect`, web "Aspect ratio" select, captions scaled to the frame, eval `aspect_valid_rate`/`aspect_face_inside_rate` (D-034)
 - [ ] Brand kit: font, colors, logo watermark
-- [ ] Performance: caching transcripts (parallel rendering moved to M5.5)
+- [x] Performance: caching transcripts (audio hash + settings, `CLIPMAKER_TRANSCRIPT_CACHE_HOURS`, expires with the projects on the server; D-035) (parallel rendering moved to M5.5)
 - [ ] Docs for self-hosting (the image itself is in M7)
 - [ ] Basic auth and multiple users
 

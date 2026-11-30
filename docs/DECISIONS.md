@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-035: Transcript cache keyed by the decoded audio (2026-11-30)
+- Decision: `transcribe()` hashes the decoded 16 kHz samples together with the transcription settings (language, forced model, Whisper size, `CLIPMAKER_EN_ENGINE`, a format version) and keeps the transcript as JSON in `<cache_dir>/transcripts/`. A hit skips VAD and ASR (10-min fixture: 21 s → 1.2 s, the rest is the audio decode). Entries expire after `CLIPMAKER_TRANSCRIPT_CACHE_HOURS`; by default that follows `CLIPMAKER_RETENTION_HOURS` when set (the server kit: 24 h, so transcripts are forgotten together with the projects), else 7 days; 0 = off. The eval turns it off so the speed metric always measures real transcription. `clips.json` marks a hit (`transcript.cached`, `timings.transcript_cached`).
+- Alternatives considered: key by file hash (cheaper, but misses the same audio in another container or an audio-only download, and still needs a full read); store transcripts in the database (ties the cache to projects, which are deleted after 24 h anyway).
+- Why: re-running one video with other options (aspect, layout, caption style) or retrying a failed job is common, and transcription is the biggest stage after rendering.
+- How to reverse: set `CLIPMAKER_TRANSCRIPT_CACHE_HOURS=0`, or remove the cache lookup in `transcribe()`.
+
 ## D-034: Output aspect ratio as a render option: 9:16 default, 1:1 and 16:9 (2026-11-30)
 - Decision: a new job/render option `aspect` (`9:16` → 1080x1920, `1:1` → 1080x1080, `16:9` → 1920x1080), CLI `--aspect`, web "Aspect ratio" select. The centred crop and the speaker-following camera path use the chosen aspect (the reframer was already aspect-agnostic); captions get `PlayResX/Y` of the output, their bottom margin and the title position shrink with the frame height, the font shrinks less (to 75 % at 1080 tall). Split screen stays 9:16-only (its panels are 9:8 halves); with another aspect the layout falls back to a single crop. `clips.json` gets `aspect`, `width`, `height`; re-render keeps the job's aspect; the gallery player uses the clip's own ratio.
 - Alternatives considered: letterboxing (blurred background) instead of cropping for 16:9 — keeps everything visible but wastes space, can be added later as a style; separate presets per platform (4:5 for feeds) — not in the roadmap yet, `ASPECTS` makes it a one-line addition.

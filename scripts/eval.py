@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -69,6 +70,8 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # measure the real transcription every run: the speed metric would drop on a cache hit (D-035)
+    os.environ["CLIPMAKER_TRANSCRIPT_CACHE_HOURS"] = "0"
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", action="append", help="fixture name (repeatable)")
     parser.add_argument("--no-history", action="store_true", help="don't append to history.jsonl")

@@ -39,6 +39,7 @@ class Transcript:
     language: str | None
     model: str
     segments: list[Segment]
+    cached: bool = False  # read back from the transcript cache (D-035)
 
     @property
     def text(self) -> str:
@@ -49,8 +50,17 @@ class Transcript:
         return [w for s in self.segments for w in s.words]
 
     def to_dict(self) -> dict:
-        return {"language": self.language, "model": self.model, "text": self.text,
-                "segments": [asdict(s) for s in self.segments]}
+        d = {"language": self.language, "model": self.model, "text": self.text,
+             "segments": [asdict(s) for s in self.segments]}
+        if self.cached:
+            d["cached"] = True
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict, cached: bool = False) -> "Transcript":
+        segs = [Segment(s["start"], s["end"], s["text"], [Word(**w) for w in s.get("words", [])])
+                for s in d.get("segments", [])]
+        return cls(language=d.get("language"), model=d.get("model", ""), segments=segs, cached=cached)
 
 
 def spread_words(text: str, start: float, end: float) -> list[Word]:
@@ -199,10 +209,24 @@ def transcribe(path: str | Path, language: str | None = None, model: str | None 
     """`model` forces a Whisper size for every language (as before D-016); otherwise English
     uses `CLIPMAKER_EN_ENGINE` and other languages Whisper `CLIPMAKER_WHISPER_MODEL`.
     Without `language`, the language is identified from the first 30 s of speech."""
-    from clipmaker import models
+    from clipmaker import transcript_cache
 
     whisper_model = model or os.environ.get("CLIPMAKER_WHISPER_MODEL", "base")
     audio = load_audio(path)
+    key = transcript_cache.cache_key(audio, {"language": language, "model": model,
+                                             "whisper": whisper_model,
+                                             "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", "")})
+    hit = transcript_cache.load(key)
+    if hit is not None:
+        return Transcript.from_dict(hit, cached=True)
+    result = _transcribe_audio(audio, language, model, whisper_model)
+    transcript_cache.save(key, {k: v for k, v in result.to_dict().items() if k != "text"})
+    return result
+
+
+def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str) -> Transcript:
+    from clipmaker import models
+
     chunks = vad_chunks(audio, models.silero_vad())
     if language is None and chunks:
         language = detect_language(speech_sample(chunks), whisper_model) or None
