@@ -32,6 +32,13 @@
     li { padding: 8px 0; border-top: 1px solid #2c313c; }
     li a { color: var(--accent); }
     .score { color: var(--muted); font-size: .9em; }
+    details.brand { background: var(--panel); border-radius: 12px; padding: 12px 16px; margin: 0 0 16px; font-size: 14px; }
+    details.brand summary { cursor: pointer; font-weight: 600; }
+    details.brand label { display: block; margin: 10px 0; }
+    details.brand input[type=color] { vertical-align: middle; margin-left: 6px; width: 48px; height: 28px; border: 0; background: none; }
+    details.brand .saved { color: var(--muted); }
+    details.brand input[type=file] { margin: 6px 0 0; }
+    details.brand #brand_delete { background: transparent; color: var(--fg); border: 1px solid #2c313c; }
     footer.credits { max-width: 960px; margin: 24px auto; padding: 0 16px; font-size: 12px; opacity: .6; }
   </style>
 </head>
@@ -62,6 +69,23 @@
       </select>
     </label>
     <label class="layout"><input type="checkbox" id="emoji"> Emoji above key words</label>
+    <label class="layout"><input type="checkbox" id="use_brand"> Use my brand kit</label>
+    <details class="brand" id="brand-kit">
+      <summary>Brand kit: your logo, colours and caption font</summary>
+      <form id="brand" class="brand-form" style="border:0;padding:0;text-align:left;background:none">
+        <label>Accent colour (spoken word, title card, progress bar)<input type="color" id="brand_colour" value="#ffb020"></label>
+        <label>Caption text colour<input type="color" id="brand_text" value="#ffffff"></label>
+        <label>Logo (PNG with transparency, or JPEG; max 2 MB) <input type="file" id="brand_logo" accept=".png,.jpg,.jpeg"></label>
+        <label>Logo corner
+          <select id="brand_pos"><option value="top-right">Top right</option><option value="top-left">Top left</option>
+            <option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option></select></label>
+        <label>Caption font (.ttf or .otf; max 8 MB) <input type="file" id="brand_font" accept=".ttf,.otf"></label>
+        <p class="saved" id="brand_saved">No brand kit saved yet.</p>
+        <button type="submit" id="brand_save">Save brand kit</button>
+        <button type="button" id="brand_delete">Delete</button>
+        <div class="err" id="brand_error"></div>
+      </form>
+    </details>
     <form id="upload">
       <strong>Drop a video here or choose a file</strong>
       <input type="file" id="file" name="file" accept="video/*">
@@ -117,7 +141,7 @@
       $("go").disabled = true; $("error").textContent = "";
       const data = new FormData(); data.append("file", file); data.append("layout", $("layout").value);
       data.append("caption_style", $("caption_style").value); data.append("emoji", $("emoji").checked);
-      data.append("aspect", $("aspect").value);
+      data.append("aspect", $("aspect").value); data.append("brand", $("use_brand").checked);
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/projects");
       xhr.upload.onprogress = (e) => e.lengthComputable && show(`Uploading… ${Math.round(100 * e.loaded / e.total)}%`, e.loaded / e.total);
@@ -136,10 +160,35 @@
       const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
                                                     body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value,
                                                                           caption_style: $("caption_style").value, emoji: $("emoji").checked,
-                                                                          aspect: $("aspect").value})});
+                                                                          aspect: $("aspect").value, brand: $("use_brand").checked})});
       const body = await r.json();
       if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; $("go-link").disabled = false; return; }
       poll(body.job_id, body.project_id);
+    });
+    function showBrand(b) {
+      const parts = [];
+      if (b.colour) { parts.push(`accent ${b.colour}`); $("brand_colour").value = b.colour.toLowerCase(); }
+      if (b.text_colour) { parts.push(`text ${b.text_colour}`); $("brand_text").value = b.text_colour.toLowerCase(); }
+      if (b.logo) { parts.push(`logo (${b.logo_position.replace("-", " ")})`); $("brand_pos").value = b.logo_position; }
+      if (b.font) parts.push(`font “${b.font}”`);
+      $("brand_saved").textContent = parts.length ? `Saved: ${parts.join(", ")}.` : "No brand kit saved yet.";
+      $("use_brand").checked = parts.length > 0; $("use_brand").disabled = parts.length === 0;
+    }
+    fetch("/api/brand").then((r) => r.json()).then((b) => showBrand(b.brand || {})).catch(() => {});
+    $("brand").addEventListener("submit", async (e) => {
+      e.preventDefault(); $("brand_error").textContent = "";
+      const data = new FormData();
+      data.append("colour", $("brand_colour").value); data.append("text_colour", $("brand_text").value);
+      data.append("logo_position", $("brand_pos").value);
+      if ($("brand_logo").files[0]) data.append("logo", $("brand_logo").files[0]);
+      if ($("brand_font").files[0]) data.append("font", $("brand_font").files[0]);
+      const r = await fetch("/api/brand", {method: "POST", body: data});
+      const body = await r.json();
+      if (!r.ok) { $("brand_error").textContent = body.detail || "Error"; return; }
+      showBrand(body.brand);
+    });
+    $("brand_delete").addEventListener("click", async () => {
+      await fetch("/api/brand", {method: "DELETE"}); showBrand({});
     });
     form.addEventListener("submit", (e) => { e.preventDefault(); upload(fileInput.files[0]); });
     form.addEventListener("dragover", (e) => { e.preventDefault(); form.classList.add("drag"); });

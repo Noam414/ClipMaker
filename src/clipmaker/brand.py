@@ -207,3 +207,57 @@ def logo_box(brand: dict, width: int, height: int) -> tuple[int, int, int, int] 
     x = margin if pos.endswith("left") else width - margin - w
     y = int(round(LOGO_TOP * k)) if pos.startswith("top") else height - int(round(LOGO_BOTTOM * k)) - h
     return x, y, w, h
+
+
+# --- web app: one brand kit per visitor (files under <data_dir>/brands/<visitor>/) ---
+
+MAX_LOGO_BYTES = 2 * 1024 * 1024
+MAX_FONT_BYTES = 8 * 1024 * 1024
+
+
+def visitor_brand_dir(data_dir: Path, visitor: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", visitor or "")[:64] or "anonymous"
+    return Path(data_dir) / "brands" / safe
+
+
+def read_visitor_brand(data_dir: Path, visitor: str) -> dict:
+    """The visitor's saved kit with absolute file paths, or {} (also when files went missing)."""
+    d = visitor_brand_dir(data_dir, visitor)
+    try:
+        raw = json.loads((d / "brand.json").read_text(encoding="utf-8"))
+        for key in ("font_file", "logo"):
+            if raw.get(key):
+                raw[key] = str(d / Path(raw[key]).name)
+        return normalize_brand(raw)
+    except (OSError, ValueError):
+        return {}
+
+
+def write_visitor_brand(data_dir: Path, visitor: str, brand: dict) -> dict:
+    """Validate and store a kit whose files are already inside the visitor's folder."""
+    d = visitor_brand_dir(data_dir, visitor)
+    brand = normalize_brand(brand)
+    stored = {k: (Path(v).name if k in ("font_file", "logo") else v) for k, v in brand.items()}
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "brand.json").write_text(json.dumps(stored, indent=2), encoding="utf-8")
+    keep = {stored.get("font_file"), stored.get("logo"), "brand.json"}
+    for f in d.iterdir():  # replaced files
+        if f.name not in keep and not f.name.startswith("upload-"):
+            f.unlink(missing_ok=True)
+    return brand
+
+
+def snapshot_brand(brand: dict, dest: Path) -> dict:
+    """Copy the kit's files into a project folder, so later changes to the visitor's kit (or
+    its deletion) don't change how the project's clips are re-rendered."""
+    if not brand:
+        return {}
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dict(brand)
+    for key in ("font_file", "logo"):
+        if out.get(key):
+            target = dest / Path(out[key]).name
+            shutil.copyfile(out[key], target)
+            out[key] = str(target)
+    return out

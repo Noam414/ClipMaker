@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
 import zipfile
 from contextlib import asynccontextmanager
@@ -15,6 +16,9 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
 from clipmaker import __version__
+from clipmaker.brand import (FONT_SUFFIXES, LOGO_SUFFIXES, MAX_FONT_BYTES, MAX_LOGO_BYTES, BrandError,
+                             normalize_brand, read_visitor_brand, snapshot_brand, visitor_brand_dir,
+                             write_visitor_brand)
 from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
 from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir
@@ -128,11 +132,80 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     def health() -> dict:
         return {"status": "ok", "version": __version__, "database": ping(engine)}
 
+    def _visitor_kit(request: Request, wanted: bool) -> dict:
+        if not wanted:
+            return {}
+        kit = read_visitor_brand(settings.data_dir, request.state.visitor)
+        if not kit:
+            raise HTTPException(400, "Save a brand kit first, or untick “Use my brand kit”.")
+        (visitor_brand_dir(settings.data_dir, request.state.visitor) / "brand.json").touch()  # in use
+        return kit
+
+    def _brand_opts(kit: dict, pid: int) -> dict:
+        return {"brand": snapshot_brand(kit, project_dir(settings.data_dir, pid) / "brand")} if kit else {}
+
+    def _public_kit(kit: dict) -> dict:
+        return {k: (Path(v).name if k in ("logo", "font_file") else v) for k, v in kit.items()}
+
+    @app.get("/api/brand")
+    def get_brand(request: Request) -> dict:
+        return {"brand": _public_kit(read_visitor_brand(settings.data_dir, request.state.visitor))}
+
+    @app.post("/api/brand")
+    def save_brand(request: Request, colour: str = Form(""), text_colour: str = Form(""),
+                   logo_position: str = Form("top-right"), logo: UploadFile | None = File(None),
+                   font: UploadFile | None = File(None), remove_logo: bool = Form(False),
+                   remove_font: bool = Form(False)) -> dict:
+        """Save (replace) this visitor's brand kit. Files left empty keep the saved ones."""
+        d = visitor_brand_dir(settings.data_dir, request.state.visitor)
+        old = read_visitor_brand(settings.data_dir, request.state.visitor)
+        kit: dict = {"colour": colour.strip() or None, "text_colour": text_colour.strip() or None}
+        if old.get("logo") and not remove_logo:
+            kit["logo"] = old["logo"]
+        if old.get("font_file") and not remove_font:
+            kit["font_file"] = old["font_file"]
+        staged = []
+        for up, key, exts, cap, stem in ((logo, "logo", LOGO_SUFFIXES, MAX_LOGO_BYTES, "logo"),
+                                         (font, "font_file", FONT_SUFFIXES, MAX_FONT_BYTES, "font")):
+            if up is None or not up.filename:
+                continue
+            ext = Path(up.filename).suffix.lower()
+            if ext not in exts:
+                raise HTTPException(400, f"The {stem} must be a {' or '.join(exts)} file.")
+            data = up.file.read(cap + 1)
+            if len(data) > cap:
+                raise HTTPException(413, f"The {stem} file is too large (max {cap // (1024 * 1024)} MB).")
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / f"upload-{stem}{ext}"
+            tmp.write_bytes(data)
+            staged.append((tmp, d / f"{stem}-{secrets.token_hex(4)}{ext}"))
+            kit[key] = str(tmp)
+        if kit.get("logo"):
+            kit["logo_position"] = logo_position
+        try:
+            normalize_brand({k: v for k, v in kit.items() if v})
+        except BrandError as exc:
+            for tmp, _ in staged:
+                tmp.unlink(missing_ok=True)
+            raise HTTPException(400, str(exc)) from None
+        for tmp, final in staged:
+            tmp.replace(final)
+            kit = {k: (str(final) if v == str(tmp) else v) for k, v in kit.items()}
+        saved = write_visitor_brand(settings.data_dir, request.state.visitor,
+                                    {k: v for k, v in kit.items() if v})
+        return {"brand": _public_kit(saved)}
+
+    @app.delete("/api/brand")
+    def delete_brand(request: Request) -> dict:
+        shutil.rmtree(visitor_brand_dir(settings.data_dir, request.state.visitor), ignore_errors=True)
+        return {"brand": {}}
+
     @app.post("/api/projects", status_code=201)
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
                caption_style: str = Form("bold"), emoji: bool = Form(False),
-               aspect: str = Form("9:16")) -> dict:
+               aspect: str = Form("9:16"), brand: bool = Form(False)) -> dict:
         layout_opts = _render_options(layout, caption_style, emoji, aspect)
+        kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
         if ext not in VIDEO_EXTS:
@@ -159,14 +232,15 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                         s.commit()
                     raise HTTPException(413, "file too large")
                 out.write(chunk)
-        job = enqueue(engine, pid, layout_opts)
+        job = enqueue(engine, pid, {**layout_opts, **_brand_opts(kit, pid)})
         return {"project_id": pid, "job_id": job.id, "name": Path(name).stem, "bytes": size}
 
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
-                    emoji: bool = Body(False), aspect: str = Body("9:16")) -> dict:
+                    emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False)) -> dict:
         layout_opts = _render_options(layout, caption_style, emoji, aspect)
+        kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of
 
@@ -190,7 +264,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 s.commit()
                 pid = project.id
             project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
-            job = enqueue(engine, pid, {"source_url": url, "rights_confirmed": True, **layout_opts})
+            job = enqueue(engine, pid, {"source_url": url, "rights_confirmed": True, **layout_opts,
+                                        **_brand_opts(kit, pid)})
             return {"project_id": pid, "job_id": job.id, "name": f"{platform.title()} video"}
         try:
             check_url(url)  # fail fast; the download re-checks every redirect
@@ -209,7 +284,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             s.commit()
             pid = project.id
         project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
-        job = enqueue(engine, pid, {"source_url": url, **layout_opts})
+        job = enqueue(engine, pid, {"source_url": url, **layout_opts, **_brand_opts(kit, pid)})
         return {"project_id": pid, "job_id": job.id, "name": Path(name).stem}
 
     @app.get("/api/jobs/{job_id}")

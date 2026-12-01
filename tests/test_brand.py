@@ -120,3 +120,80 @@ def test_render_with_brand_kit(manifest, tmp_path):
         assert centre[0] > 200 and centre[1] < 60 and centre[2] > 200, centre  # magenta
         outside = f[y + h // 2, x - 30]
         assert not (outside[0] > 200 and outside[1] < 60 and outside[2] > 200)
+
+
+def test_web_brand_kit_save_use_and_snapshot(tmp_path):
+    """Save a kit (colour + logo + font), use it for an upload: the job gets a copy of the
+    files inside the project folder, so replacing or deleting the kit later changes nothing."""
+    from fastapi.testclient import TestClient
+
+    from clipmaker.config import Settings
+    from clipmaker.web.app import create_app
+
+    seen = {}
+
+    def runner(i, o, progress=None, **opts):
+        seen.update(opts)
+        o.mkdir(parents=True, exist_ok=True)
+        return {"clips": []}
+
+    settings = Settings(database_url=f"sqlite:///{(tmp_path / 'db' / 't.db').as_posix()}",
+                        data_dir=tmp_path / "data", cache_dir=tmp_path / "cache", host="127.0.0.1", port=0,
+                        worker=False)
+    app = create_app(settings, runner=runner)
+    client = TestClient(app)
+    assert client.get("/api/brand").json() == {"brand": {}}
+    assert 'id="use_brand"' in client.get("/").text
+    # using a kit before saving one is a clear error
+    r = client.post("/api/projects", files={"file": ("a.mp4", b"x", "video/mp4")}, data={"brand": "true"})
+    assert r.status_code == 400 and "brand kit" in r.json()["detail"]
+    logo = make_logo(tmp_path / "logo.png").read_bytes()
+    files = {"logo": ("my logo.png", logo, "image/png")}
+    if FONTS:
+        bold = next(f for f in FONTS if f.endswith("DejaVuSans-Bold.ttf"))
+        files["font"] = ("brand.ttf", Path(bold).read_bytes(), "font/ttf")
+    r = client.post("/api/brand", data={"colour": "#ff0066", "logo_position": "bottom-left"}, files=files)
+    assert r.status_code == 200, r.text
+    kit = r.json()["brand"]
+    assert kit["colour"] == "#FF0066" and kit["logo_position"] == "bottom-left" and "/" not in kit["logo"]
+    if FONTS:
+        assert kit["font"] == "DejaVu Sans"
+    assert client.get("/api/brand").json()["brand"] == kit
+    r = client.post("/api/projects", files={"file": ("a.mp4", b"x", "video/mp4")}, data={"brand": "true"})
+    assert r.status_code == 201, r.text
+    app.state.worker.run_once()
+    job_logo = Path(seen["brand"]["logo"])
+    assert job_logo.is_file() and f"projects{__import__('os').sep}{r.json()['project_id']}" in str(job_logo)
+    # saving only a new colour keeps the logo; bad files are refused without touching the kit
+    r = client.post("/api/brand", data={"colour": "#00ff00", "logo_position": "top-left"})
+    assert r.json()["brand"]["logo"] == kit["logo"] and r.json()["brand"]["logo_position"] == "top-left"
+    assert client.post("/api/brand", files={"logo": ("x.gif", b"GIF89a", "image/gif")}).status_code == 400
+    assert client.post("/api/brand", files={"logo": ("x.png", b"not a png", "image/png")}).status_code == 400
+    assert client.post("/api/brand", files={"font": ("x.ttf", b"not a font", "font/ttf")}).status_code == 400
+    assert client.post("/api/brand", data={"colour": "pink"}).status_code == 400
+    assert client.get("/api/brand").json()["brand"]["colour"] == "#00FF00"
+    # a kit is per visitor
+    other = TestClient(app)
+    assert other.get("/api/brand").json() == {"brand": {}}
+    assert client.delete("/api/brand").json() == {"brand": {}}
+    assert client.get("/api/brand").json() == {"brand": {}} and job_logo.is_file()
+    seen.clear()  # without the box ticked, no brand option
+    client.post("/api/projects", files={"file": ("b.mp4", b"x", "video/mp4")})
+    app.state.worker.run_once()
+    assert "brand" not in seen
+
+
+def test_old_brand_kits_expire(tmp_path):
+    import os
+    import time
+
+    from clipmaker.brand import visitor_brand_dir, write_visitor_brand
+    from clipmaker.cleanup import expire_brands
+
+    write_visitor_brand(tmp_path, "old", {"colour": "#000000"})
+    write_visitor_brand(tmp_path, "new", {"colour": "#FFFFFF"})
+    past = time.time() - 40 * 86400
+    os.utime(visitor_brand_dir(tmp_path, "old") / "brand.json", (past, past))
+    assert expire_brands(tmp_path, 30) == ["old"]
+    assert not visitor_brand_dir(tmp_path, "old").exists() and visitor_brand_dir(tmp_path, "new").exists()
+    assert expire_brands(tmp_path, 0) == []

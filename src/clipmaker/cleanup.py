@@ -79,6 +79,35 @@ def expire_old(engine: Engine, data_dir: Path, hours: float, now: datetime | Non
     return ids
 
 
+def brand_days() -> float:
+    """Saved brand kits (D-036) not saved or used for this many days are deleted (server only)."""
+    try:
+        return float(os.environ.get("CLIPMAKER_BRAND_DAYS", "30") or 0)
+    except ValueError:
+        return 30.0
+
+
+def expire_brands(data_dir: Path, days: float, now: float | None = None) -> list[str]:
+    """Delete visitors' brand kit folders whose brand.json is older than `days`."""
+    import time
+
+    root = Path(data_dir) / "brands"
+    if days <= 0 or not root.is_dir():
+        return []
+    limit = (now if now is not None else time.time()) - days * 86400
+    gone = []
+    for d in root.iterdir():
+        f = d / "brand.json"
+        try:  # a folder without brand.json yet may be a save in progress: go by its own age
+            stale = d.is_dir() and (f if f.exists() else d).stat().st_mtime < limit
+        except OSError:
+            continue
+        if stale:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d.name)
+    return gone
+
+
 def make_room(engine: Engine, data_dir: Path, need_free: int,
               free: Callable[[Path], int] | None = None) -> list[int]:
     """Delete the oldest idle projects until `need_free` bytes are free (or none are left)."""
@@ -121,6 +150,8 @@ class Janitor:
 
     def run_once(self) -> None:
         expire_old(self.engine, self.data_dir, retention_hours())
+        if retention_hours() > 0:
+            expire_brands(self.data_dir, brand_days())
         make_room(self.engine, self.data_dir, min_free_bytes())
 
     def _loop(self) -> None:
