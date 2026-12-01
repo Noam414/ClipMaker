@@ -53,6 +53,7 @@ class Style:
     active_scale: int = 100
     uppercase: bool = False
     keyword_colour: str = "&H0000E5FF"  # yellow
+    font: str = FONT  # family name; a brand kit may set its own (M6, D-036)
 
 
 STYLES: dict[str, Style] = {
@@ -117,7 +118,7 @@ def _style_line(style: Style) -> str:
     # Encoding -1 makes libass pick the paragraph direction from the text. With the
     # default (1) the base direction is LTR, and once override tags split a Hebrew line
     # into several runs, the runs come out in left-to-right order.
-    return (f"Style: Default,{FONT},{style.font_size},{style.primary},{style.primary},{style.outline},"
+    return (f"Style: Default,{style.font},{style.font_size},{style.primary},{style.primary},{style.outline},"
             f"{style.back},{-1 if style.bold else 0},0,0,0,100,100,0,0,{style.border_style},"
             f"{style.outline_w:g},{style.shadow:g},2,80,80,{style.margin_v},-1")
 
@@ -141,7 +142,7 @@ def _render_words(shown: list[str], kw: int | None, style: Style, active: int | 
 
 def _title_style_line(style: Style) -> str:
     # opaque box (BorderStyle 3): the box takes OutlineColour, overridden per event
-    return (f"Style: Title,{FONT},{int(style.font_size * 0.8)},&H00FFFFFF,&H00FFFFFF,&H00202020,"
+    return (f"Style: Title,{style.font},{int(style.font_size * 0.8)},&H00FFFFFF,&H00FFFFFF,&H00202020,"
             f"&H00000000,-1,0,0,0,100,100,0,0,3,18,0,8,80,80,0,-1")
 
 

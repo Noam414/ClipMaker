@@ -114,10 +114,30 @@ def _process(argv: list[str]) -> int:
                         help="split: two people who don't fit one crop are shown in stacked panels")
     parser.add_argument("--aspect", choices=("9:16", "1:1", "16:9"), default="9:16",
                         help="output aspect ratio: 9:16 (1080x1920), 1:1 (1080x1080) or 16:9 (1920x1080)")
+    brand_g = parser.add_argument_group("brand kit (D-036)")
+    brand_g.add_argument("--brand", metavar="FILE", help="brand kit JSON (font, colours, logo; see README)")
+    brand_g.add_argument("--logo", metavar="PNG", help="logo watermark image (overrides the brand file)")
+    brand_g.add_argument("--logo-position", choices=("top-left", "top-right", "bottom-left", "bottom-right"))
+    brand_g.add_argument("--brand-colour", metavar="#RRGGBB", help="accent colour for captions, title and progress bar")
+    brand_g.add_argument("--font-file", metavar="TTF", help="caption font file (.ttf or .otf)")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
 
+    from clipmaker.brand import BrandError, load_brand, normalize_brand
     from clipmaker.pipeline import run_pipeline
+
+    try:
+        brand = load_brand(args.brand) if args.brand else {}
+        for key, value in (("logo", args.logo), ("logo_position", args.logo_position),
+                           ("colour", args.brand_colour), ("font_file", args.font_file)):
+            if value:
+                brand[key] = str(Path(value).resolve()) if key in ("logo", "font_file") else value
+                if key == "font_file":
+                    brand.pop("font", None)
+        brand = normalize_brand(brand)
+    except BrandError as exc:
+        print(f"clipmaker: {exc}", file=sys.stderr)
+        return 2
 
     source = args.input
     from clipmaker.fetch import FetchError, download, filename_from_url, is_url
@@ -166,7 +186,7 @@ def _process(argv: list[str]) -> int:
                           caption_style=args.caption_style, keywords=not args.no_keywords,
                           emoji=args.emoji, hook_title=not args.no_title,
                           progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
-                          layout=args.layout, aspect=args.aspect, video_source=video_source)
+                          layout=args.layout, aspect=args.aspect, brand=brand, video_source=video_source)
     print(json.dumps({"clips": len(result["clips"]), "out": str(args.out)}))
     return 0
 

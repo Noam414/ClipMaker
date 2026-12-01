@@ -107,6 +107,8 @@ class Overlay:
     start: float
     end: float
     pop: bool = True  # pop-in: grow from 40 % to 115 % and settle at 100 % (like the glyphs)
+    h: int | None = None  # height when not square (a brand logo, D-036)
+    opacity: float = 1.0
 
 
 # pop-in scale over the overlay's own time t (s): 0.40 -> 1.15 in 160 ms, -> 1.00 at 260 ms
@@ -139,7 +141,8 @@ def overlay_graph(base: str, overlays: list[Overlay], first_input: int = 1) -> s
             parts.append(f"[{cur}][em{i}]overlay=x='{cx}-overlay_w/2':y='{bottom}-overlay_h'"
                          f":eval=frame:eof_action=pass:{win}[ov{i}]")
         else:
-            parts.append(f"[{first_input + i}:v]scale={o.size}:{o.size}:flags=lanczos,format=rgba[em{i}]")
+            fade = f",colorchannelmixer=aa={o.opacity:.3f}" if o.opacity < 1 else ""
+            parts.append(f"[{first_input + i}:v]scale={o.size}:{o.h or o.size}:flags=lanczos,format=rgba{fade}[em{i}]")
             parts.append(f"[{cur}][em{i}]overlay=x={o.x}:y={o.y}:eof_action=repeat:{win}[ov{i}]")
         cur = f"ov{i}"
     parts.append(f"[{cur}]format=yuv420p[vout]")
