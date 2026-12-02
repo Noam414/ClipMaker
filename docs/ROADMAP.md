@@ -45,7 +45,8 @@ M8 and M9 are later: start them only after M7 is deployed.
 - [x] Eval fixture with a real-looking face, so YuNet itself is exercised (not only the skin fallback)
 - [x] Multiple speakers: follow the active speaker (lower-face motion), or frame the group when everyone fits (D-007)
 - [x] Split-screen layout option for two speakers who don't fit one crop (`--layout split`, web "Layout" select, D-032)
-- [ ] Active speaker from audio too (voice/diarization), for faces that barely move
+- [x] Active speaker from audio too: CAM++ speaker embeddings, voices clustered and linked to faces by whole-clip motion; falls back to mouth motion (`speakers.py`, `quiet_speakers` fixture, D-037)
+- [ ] Voice-only fallback: when faces don't move at all, link voices to faces by who appears alone on screen or by stereo position (only if real inputs need it)
 - [x] Eval: face-inside-crop rate, scene-cut precision and recall
 
 ## M4: Captions and effects

@@ -157,3 +157,25 @@ def twemoji(code: str) -> Path | None:
     except Exception as exc:  # emoji are decoration: never fail a clip over them
         logging.getLogger(__name__).warning("Twemoji %s unavailable (%s); using symbol glyphs", code, exc)
         return None
+
+
+# Speaker embeddings for "who is talking" from the voice (M3, D-037): 3D-Speaker CAM++
+# trained on VoxCeleb (Apache-2.0), published by sherpa-onnx as a GitHub release asset.
+SPEAKER_EMBEDDING_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+                         "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")
+SPEAKER_EMBEDDING_SHA256 = "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
+
+
+def speaker_embedding() -> Path:
+    import hashlib
+
+    path = models_dir() / "3dspeaker_campplus_en_voxceleb_16k.onnx"
+    if not path.is_file():
+        tmp = path.with_name(path.name + ".dl")
+        _download(SPEAKER_EMBEDDING_URL, tmp)
+        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        if digest != SPEAKER_EMBEDDING_SHA256:
+            tmp.unlink()
+            raise RuntimeError(f"speaker embedding checksum mismatch: {digest}")
+        os.replace(tmp, path)
+    return path

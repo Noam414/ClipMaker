@@ -80,6 +80,11 @@ TWO_SPEAKERS = [
     ("That is the best answer we have had all year.", 0.5, "story", "en-us", "A"),
 ]
 
+# Same conversation, two clearly different voices, and faces that barely move (M3, D-037):
+# the mouth "moves" only a few grey levels, so the voices have to say who is talking.
+QUIET_SPEAKERS = [(t, p, k, "en-us" if spk == "A" else "en-us+f2", spk) for t, p, k, _, spk in TWO_SPEAKERS]
+QUIET_MOUTH = "0xE2B592"  # skin is 0xE6B996
+
 FPS = 30
 LONG_SECONDS = 600.0
 
@@ -235,7 +240,7 @@ def talking_head(name, out_dir, wav, duration, w, h, face_w, face_h, cx_ffmpeg, 
 
 
 def two_speakers(name, out_dir, wav, duration, segments, text_ok, w=1920, h=1080,
-                 face_w=220, face_h=280, xs=(480, 1440), cy=420):
+                 face_w=220, face_h=280, xs=(480, 1440), cy=420, mouth="0x3A1A1A"):
     """Two static cartoon faces; the speaking one 'moves its mouth' (an irregularly flickering
     dark box over the mouth) while its lines play. Too far apart for one 9:16 crop."""
     face_png = Path(tempfile.gettempdir()) / f"clipmaker_face_{face_w}x{face_h}.png"
@@ -251,7 +256,7 @@ def two_speakers(name, out_dir, wav, duration, segments, text_ok, w=1920, h=1080
     for spk, x in zip("AB", xs):
         spans = "+".join(f"between(t\\,{sg['start']}\\,{sg['end']})" for sg in segments if sg.get("speaker") == spk)
         graph += (f",drawbox=x={x - mouth_w // 2}:y={cy + int(face_h * 0.24)}:w={mouth_w}:h={mouth_h}"
-                  f":color=0x3A1A1A:t=fill:enable='({spans})*{talk}'")
+                  f":color={mouth}:t=fill:enable='({spans})*{talk}'")
     if text_ok:
         graph += f",drawtext=text='{name} %{{pts\\:hms}}':x=20:y=20:fontsize={h // 30}:fontcolor=white"
     graph += "[v]"
@@ -385,6 +390,19 @@ def main() -> None:
             "speaker_faces": [[480, 420], [1440, 420]],
             "notes": "Two faces 960 px apart; face_track is the active speaker (segments carry 'speaker'). "
                      "The 9:16 crop should switch to whoever is talking.",
+        }
+
+        # 4b. The same with faces that barely move and two clearly different voices.
+        wav, dur, segs, dead = synth_speech(QUIET_SPEAKERS, "en-us", tmp)
+        track = two_speakers("quiet_speakers", out, wav, dur, segs, text_ok, mouth=QUIET_MOUTH)
+        manifest["fixtures"]["quiet_speakers"] = {
+            "file": "quiet_speakers.mp4", "language": "en", "duration": dur,
+            "width": 1920, "height": 1080, "speech_segments": segs, "dead_air": dead,
+            "scene_cuts": [],
+            "face_box_size": [220, 280],
+            "face_track": track,
+            "notes": "Like two_speakers, but the mouths barely move (a few grey levels) and the "
+                     "voices differ (male/female): the active speaker must come from the audio (D-037).",
         }
 
         # 5. Hard scene cuts, no speech.

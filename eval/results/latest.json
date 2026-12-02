@@ -1,31 +1,31 @@
 {
-  "timestamp": "2026-12-01T00:43:35+00:00",
-  "git_sha": "a273df4",
+  "timestamp": "2026-12-02T00:59:53+00:00",
+  "git_sha": "07d6637",
   "version": "0.1.0",
-  "eval_seconds": 158.0,
+  "eval_seconds": 219.8,
   "summary": {
-    "fixtures": 6,
-    "clip_count": 10,
+    "fixtures": 7,
+    "clip_count": 11,
     "errors": 0,
-    "wer": 0.33,
+    "wer": 0.2821,
     "boundary_accuracy": 1.0,
-    "hook_start_rate": 0.75,
+    "hook_start_rate": 0.6,
     "dead_air_remaining_s": 0.0,
-    "face_inside_rate": 0.9946,
+    "face_inside_rate": 0.9894,
     "scene_cut_precision": 1.0,
     "scene_cut_recall": 1.0,
     "valid_output_rate": 1.0,
-    "seconds_per_input_minute": 19.536,
+    "seconds_per_input_minute": 25.5883,
     "split_faces_inside_rate": 1.0,
     "aspect_valid_rate": 1.0,
     "aspect_face_inside_rate": 1.0,
-    "time_to_all_clips_s": 66.8,
-    "extrapolated_60min_s": 146.0,
+    "time_to_all_clips_s": 85.8,
+    "extrapolated_60min_s": 190.9,
     "speed_stages_s": {
-      "transcribe": 17.4,
-      "scenes": 8.8,
-      "render": 40.4,
-      "other": 0.2
+      "transcribe": 23.1,
+      "scenes": 12.0,
+      "render": 50.5,
+      "other": 0.3
     }
   },
   "fixtures": {
@@ -40,8 +40,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 2,
-        "seconds_per_input_minute": 16.86,
-        "time_to_all_clips_s": 18.2,
+        "seconds_per_input_minute": 21.23,
+        "time_to_all_clips_s": 23.0,
         "aspect_valid_rate": 1.0,
         "aspect_face_inside_rate": 1.0
       },
@@ -73,8 +73,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 27.31,
-        "time_to_all_clips_s": 5.9
+        "seconds_per_input_minute": 36.11,
+        "time_to_all_clips_s": 7.7
       },
       "clips": [
         {
@@ -97,8 +97,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 25.95,
-        "time_to_all_clips_s": 7.5
+        "seconds_per_input_minute": 33.28,
+        "time_to_all_clips_s": 9.6
       },
       "clips": [
         {
@@ -121,8 +121,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 23.61,
-        "time_to_all_clips_s": 11.9,
+        "seconds_per_input_minute": 32.57,
+        "time_to_all_clips_s": 16.4,
         "split_faces_inside_rate": 1.0
       },
       "clips": [
@@ -132,6 +132,30 @@
           "valid": true,
           "reason": null,
           "duration": 23.3
+        }
+      ]
+    },
+    "quiet_speakers": {
+      "metrics": {
+        "wer": 0.0909,
+        "boundary_accuracy": 1.0,
+        "hook_start_rate": 0.0,
+        "dead_air_remaining_s": 0.0,
+        "face_inside_rate": 0.96875,
+        "scene_cut_precision": null,
+        "scene_cut_recall": null,
+        "valid_output_rate": 1.0,
+        "clip_count": 1,
+        "seconds_per_input_minute": 24.8,
+        "time_to_all_clips_s": 12.7
+      },
+      "clips": [
+        {
+          "start": 10.808,
+          "end": 26.804,
+          "valid": true,
+          "reason": null,
+          "duration": 16.0
         }
       ]
     },
@@ -146,8 +170,8 @@
         "scene_cut_recall": 1.0,
         "valid_output_rate": null,
         "clip_count": 0,
-        "seconds_per_input_minute": 3.95,
-        "time_to_all_clips_s": 2.0
+        "seconds_per_input_minute": 5.54,
+        "time_to_all_clips_s": 2.8
       },
       "clips": []
     },
@@ -162,8 +186,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 5,
-        "seconds_per_input_minute": 6.12,
-        "time_to_all_clips_s": 66.8
+        "seconds_per_input_minute": 7.86,
+        "time_to_all_clips_s": 85.8
       },
       "clips": [
         {
@@ -203,15 +227,15 @@
         }
       ],
       "speed": {
-        "time_to_all_clips_s": 66.8,
+        "time_to_all_clips_s": 85.8,
         "input_minutes": 10.91,
         "stages_s": {
-          "transcribe": 17.4,
-          "scenes": 8.8,
-          "render": 40.4,
-          "other": 0.2
+          "transcribe": 23.1,
+          "scenes": 12.0,
+          "render": 50.5,
+          "other": 0.3
         },
-        "extrapolated_60min_s": 146.0,
+        "extrapolated_60min_s": 190.9,
         "target_s": 300.0,
         "meets_target": true
       }

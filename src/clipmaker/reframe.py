@@ -20,6 +20,7 @@ import logging
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -183,12 +184,16 @@ def pick_speaker(activity: list[np.ndarray], fps: float = SAMPLE_FPS, window_s: 
 
 
 def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = None,
-                    info: dict | None = None, crop_frac: float = 9 / 16 * 9 / 16) -> list[Box | None]:
+                    info: dict | None = None, crop_frac: float = 9 / 16 * 9 / 16,
+                    voices: Callable[[], list[int | None]] | None = None) -> list[Box | None]:
     """One subject box per frame (analysis pixels), or None where nothing was found.
 
     Sets `info["source"]` ("face", "speakers", "group" or "skin") and, when following
     the active speaker, `info["switches"]` (sample indexes where the speaker changes).
     `crop_frac` is crop width / frame width: two faces that fit together are framed together.
+    `voices`, when given, returns a voice label per sample (or None in pauses, D-037); it is
+    only called when following the active speaker, and the voices then decide who talks
+    wherever they can be linked to a face (`info["audio"]` is True).
     """
     info = {} if info is None else info
     info["switches"] = []
@@ -217,7 +222,21 @@ def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = No
         return out
     info["source"] = "speakers"
     info["tracks"] = tracks
-    who = pick_speaker([mouth_activity(frames, t) for t in tracks])
+    activity = [mouth_activity(frames, t) for t in tracks]
+    who = pick_speaker(activity)
+    info["audio"] = False
+    if voices is not None:
+        from clipmaker.speakers import link_voices, speaker_per_sample
+        try:
+            voice = voices()
+        except Exception as exc:  # no model, decode error: keep the visual pick
+            log.warning("audio speaker detection unavailable: %s", exc)
+            voice = None
+        if voice and len(voice) == len(who):
+            fused = speaker_per_sample(voice, link_voices(voice, activity), who,
+                                       hold=max(1, int(round(0.75 * SAMPLE_FPS))))
+            if fused is not None:
+                who, info["audio"] = fused, True
     info["switches"] = [i for i in range(1, len(who)) if who[i] != who[i - 1]]
     out = []
     for i, k in enumerate(who):
@@ -317,7 +336,7 @@ class Reframe:
     crop: Crop                       # w/h fixed; x/y are the first keyframe
     keys: list[tuple[float, float]]  # (source time, offset on the moving axis)
     axis: str                        # "x", "y" or "" (static)
-    source: str = "none"             # "face", "speakers", "group", "skin" or "none"
+    source: str = "none"             # "face", "speakers" (+"+voice", D-037), "group", "skin" or "none"
     panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
 
     @property
@@ -392,7 +411,7 @@ def split_panels(tracks: list[list[Box | None]], times: list[float], scale: floa
 
 def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
                  cuts: list[float] = (), detector: FaceDetector | None = None,
-                 layout: str = "single") -> Reframe:
+                 layout: str = "single", audio_speakers: bool = True) -> Reframe:
     """Follow the subject inside [start, end); `base` is the centred crop window.
 
     `layout="split"`: if two people are found who don't fit one crop, show both in
@@ -405,7 +424,14 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
     info: dict = {}
     frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
-    boxes = detect_subjects(frames, detector, info, crop_frac=frac)
+    voices = None
+    if audio_speakers:
+        from clipmaker import speakers
+
+        if speakers.enabled():
+            def voices() -> list[int | None]:
+                return speakers.voice_at(speakers.diarize(src, start, end), times)
+    boxes = detect_subjects(frames, detector, info, crop_frac=frac, voices=voices)
     scene_cuts = sorted(c for c in cuts if start < c < end)
     if layout == "split" and info.get("source") == "speakers" and axis == "x":
         panels = split_panels(info["tracks"], times, scale, src_w, src_h, start, end, scene_cuts)
@@ -419,4 +445,5 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
     offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
     keys = _path_keys(start, end, times, offs, cuts)
     found = any(b is not None for b in boxes)
-    return Reframe(base, keys, axis, info.get("source", "none") if found else "none")
+    source = info.get("source", "none") + ("+voice" if info.get("audio") else "")
+    return Reframe(base, keys, axis, source if found else "none")
