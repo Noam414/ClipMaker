@@ -3,6 +3,11 @@
 The nightly agent ticks items as they're completed and may split, reorder or add
 items, with a note in `DECISIONS.md` when the change is significant. Work top-down.
 
+**Priority (owner, 2026-12-03): (1) build Design 2 "Confetti" into the web app (M6.5), (2) long videos from links:**
+recorded live streams (Twitch VODs, finished YouTube lives) are often longer than an hour, and the owner wants them
+accepted. Today links are capped at 60 minutes (`fetch.MAX_SECONDS`, D-013) and the server kit caps uploads at 60.
+See the new M5.5 item "Long videos". Both come before the remaining M6 items.
+
 **Priority (owner, 2026-11-30): 5 website designs at the end of the core work.** Once the remaining
 "brain" items are done (unchecked items in M2, M3, M4 and M6 brand kit), do milestone **M6.5** below:
 deliver 5 attractive, clearly different designs for the website for the owner to choose from. The current
@@ -80,6 +85,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] Direct links, part 1: a loopback relay (`relay.py`, D-023) so ffmpeg reads the link only through the checked, pinned opener; `relay.fetch_audio` (audio track only to disk) and `relay.fetch_section` (Range seek, frame-accurate) with tests against a local Range server that counts bytes
 - [x] ~~Direct links, part 2/3 (sections mode for single-file links)~~ dropped after measuring (D-024): audio-only from an interleaved MP4 reads 100 % of the file, so it would cost the full file plus the sections. Single-file links keep the plain checked download
 - [x] Audio-only for HLS sources (separate audio rendition, else the lowest variant) and only the selected clips' segments (D-024)
+- [ ] **(owner request 2026-12-03) Long videos, e.g. recorded live streams longer than 1 h:** make the length limit one setting (`CLIPMAKER_MAX_MINUTES`, default 240 = 4 h; links, HLS, platforms and uploads alike; the server kit sets 240), keep the audio-first flow so only audio is downloaded for the whole stream, measure `long_talk`-style speed at 2–4 h and record the new time-to-clips target (the ≤ 5 min goal was for 60 min), check disk/RAM on the Oracle server sizes, more `max_clips` for long inputs. Streams that are **still live** get a clear "wait until the stream ends" message (no live capture for now)
 - [ ] DASH `.mpd` links (same approach as HLS; only if real sources need it)
 - [x] **(owner request 2026-11-22, do first)** YouTube bot checks on server IPs: search GitHub (`gh api search/repositories`) for maintained tools that work with yt-dlp, e.g. PO-token provider plugins (such as `bgutil-ytdlp-pot-provider`), yt-dlp's cookie support (cookies from an account the owner controls), an optional proxy setting. Compare stars/activity/licence, pick one, record it in `DECISIONS.md`, add it behind config in the fetcher module, test it against the local fake site, and put whatever needs the owner (cookies, proxy account) in `NEEDS_HUMAN.md`. Out of scope: getting around the agent VM's own network block on youtube.com — that's only opened by the owner (H-006). Done: `platforms.py`, `clipmaker platform-check`, D-019, H-007
 - [x] YouTube and Twitch links (owner decision H-005, D-014) through yt-dlp: audio-only format first, then only the selected sections (`--download-sections`); Twitch VODs and clips; a "I own or have the rights to this video" checkbox before processing (D-020; CLI `--rights`; tested against a local site only, since youtube.com is blocked in the VM, H-006)
@@ -104,7 +110,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 Start after the remaining M2–M4 items and the M6 brand kit. Split across nights if needed.
 - [x] Design 1–5 as static mockups in `docs/design/<n>-<name>/`: the home page (upload, link, job options), the project page (clip gallery with real clips/posters from the eval) and a phone view. Each design has its own name, colour palette, typography (free fonts with open licences, self-hosted, no font CDNs that phone home), layout and mood, e.g. dark studio, bright and playful, minimal editorial, bold creator-style, glass/gradient. ClipMaker's own identity only: no OpusClip names, layouts, copy or assets
 - [x] Screenshots (desktop + phone) of each design committed as small PNGs (well under 5 MB in total) and a comparison page `docs/design/README.md`; show them in the PR description; add a NEEDS_HUMAN item "pick a design (1–5), or mix parts of several" (done 2026-12-03: Night Studio, Confetti, Broadsheet, Loud, Aurora; `scripts/design_mockups.py`, D-038, H-008)
-- [ ] After the owner picks: implement the chosen design in `web/templates` (both pages, mobile-friendly, accessible contrast), keeping all existing features and tests green; Playwright screenshots in the log
+- [ ] **Owner picked Design 2 "Confetti" (2026-12-03, H-008).** Implement it in `web/templates` (both pages, mobile-friendly, accessible contrast), keeping all existing features and tests green; Playwright screenshots in the log
 
 ## M7: Deployment on the Oracle Cloud free tier (D-013, H-002)
 - [x] Pick hosting: Oracle Cloud Always Free, Ampere A1 (2 ARM cores, 12 GB RAM, 200 GB disk), SQLite on the server's disk to start
