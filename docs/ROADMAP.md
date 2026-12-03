@@ -102,8 +102,8 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 
 ## M6.5: Website redesign — 5 designs for the owner to choose (owner request 2026-11-30)
 Start after the remaining M2–M4 items and the M6 brand kit. Split across nights if needed.
-- [ ] Design 1–5 as static mockups in `docs/design/<n>-<name>/`: the home page (upload, link, job options), the project page (clip gallery with real clips/posters from the eval) and a phone view. Each design has its own name, colour palette, typography (free fonts with open licences, self-hosted, no font CDNs that phone home), layout and mood, e.g. dark studio, bright and playful, minimal editorial, bold creator-style, glass/gradient. ClipMaker's own identity only: no OpusClip names, layouts, copy or assets
-- [ ] Screenshots (desktop + phone) of each design committed as small PNGs (well under 5 MB in total) and a comparison page `docs/design/README.md`; show them in the PR description; add a NEEDS_HUMAN item "pick a design (1–5), or mix parts of several"
+- [x] Design 1–5 as static mockups in `docs/design/<n>-<name>/`: the home page (upload, link, job options), the project page (clip gallery with real clips/posters from the eval) and a phone view. Each design has its own name, colour palette, typography (free fonts with open licences, self-hosted, no font CDNs that phone home), layout and mood, e.g. dark studio, bright and playful, minimal editorial, bold creator-style, glass/gradient. ClipMaker's own identity only: no OpusClip names, layouts, copy or assets
+- [x] Screenshots (desktop + phone) of each design committed as small PNGs (well under 5 MB in total) and a comparison page `docs/design/README.md`; show them in the PR description; add a NEEDS_HUMAN item "pick a design (1–5), or mix parts of several" (done 2026-12-03: Night Studio, Confetti, Broadsheet, Loud, Aurora; `scripts/design_mockups.py`, D-038, H-008)
 - [ ] After the owner picks: implement the chosen design in `web/templates` (both pages, mobile-friendly, accessible contrast), keeping all existing features and tests green; Playwright screenshots in the log
 
 ## M7: Deployment on the Oracle Cloud free tier (D-013, H-002)

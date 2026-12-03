@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project · ClipMaker · Design 1 · Night Studio</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="index.html"><span class="glyph" aria-hidden="true"></span>ClipMaker</a>
+  <nav><a href="index.html#recent">My videos</a><a href="index.html#brand">Brand kit</a><span class="ver">v0.9</span></nav>
+</header>
+
+<main class="project">
+  <a class="crumb" href="index.html">← all videos</a>
+  <div class="proj-head">
+    <div>
+      <h1 data-p="name"></h1>
+      <div class="meta"><span><b data-p="count"></b> clips · best first</span><span>9:16 · follow speaker</span><span>source <b data-p="length"></b></span></div>
+      <p class="notice">● deleted 24 h after upload (in about 21 h)</p>
+    </div>
+    <a class="btn" href="#">Download all (.zip)</a>
+  </div>
+
+  <div class="grid" id="cards"></div>
+
+  <section class="editor" aria-label="Edit clip" style="margin-top:18px">
+    <div class="poster" style="background-image:url(../assets/posters/p1.jpg)"></div>
+    <div>
+      <h3>Edit captions / trim · clip 1</h3>
+      <label>Caption text<textarea dir="auto" data-p-value="text"></textarea></label>
+      <label>Title<input dir="auto" data-p-value="title"></label>
+      <div class="row"><label>Start (s)<input data-p-value="start"></label><label>End (s)<input data-p-value="end"></label></div>
+      <button class="btn" type="button">Re-render clip</button>
+    </div>
+  </section>
+</main>
+<footer class="foot">ClipMaker · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 1 “Night Studio” mockup</footer>
+
+<template id="card">
+  <article class="clip">
+    <div class="poster" data-poster>
+      <div class="score" data-score><span data-f="score"></span></div>
+      <div class="play" aria-hidden="true"></div>
+      <span class="dur" data-f="dur"></span>
+    </div>
+    <div class="body">
+      <p class="title" dir="auto" data-f="title"></p>
+      <div class="sub"><span data-f="key"></span> · from <span data-f="at"></span></div>
+      <div class="parts" data-parts><span style="display:contents"><span data-f="name"></span><i></i></span></div>
+      <div class="actions"><a class="btn" href="#">Download</a><a class="btn ghost" href="#">Edit</a></div>
+    </div>
+  </article>
+</template>
+<script src="../assets/data.js"></script>
+<script src="../assets/render.js"></script>
+</body>
+</html>

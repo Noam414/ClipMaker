@@ -68,6 +68,16 @@ re-checks open items every night and moves resolved ones to the bottom.
 - **Check:** on the server, `clipmaker platform-check` should print no `problem:` lines.
 - **Agent check:** this section says which steps were done.
 
+### H-008: Pick the website design (M6.5) — new 2026-12-03
+- **Why:** you asked for 5 attractive, clearly different designs. They're ready; the agent implements the one you pick in the real web app.
+- **Steps:** open `docs/design/README.md` on GitHub (branch `claude/nightly`) — it shows desktop and phone screenshots of all five side by side. To click around, open `docs/design/<n>-<name>/index.html` in a browser from a local checkout. Then write here, under this item, e.g. "Design 2" or "colours and fonts from 4, gallery layout from 5".
+  1. **Night Studio** — dark editing suite, lime accent
+  2. **Confetti** — bright and playful, 1-2-3 flow
+  3. **Broadsheet** — calm, editorial, serif
+  4. **Loud** — bold creator style, yellow/magenta
+  5. **Aurora** — glass and gradients, player + playlist
+- **Agent check:** this section names a choice.
+
 ## Resolved
 
 ### H-005: Which links should the site accept? — resolved 2026-11-21
