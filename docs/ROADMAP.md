@@ -134,6 +134,7 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 
 ## M9: Subscriptions and automation (later, after M8; D-014)
 - [ ] Plans and limits (free vs paid tiers: video length, clips per month, watermark)
+- [ ] **(owner request 2026-12-03, later) LLM by plan tier:** the clip-ranking LLM (`llm_scoring.py`, D-004, already behind an interface) gets one provider per tier, e.g. free = heuristics only, cheaper tiers = a low-cost API (Gemini Flash, Grok mini), top tier = Claude. Needs: a provider interface with Anthropic + Google + xAI backends (plain HTTPS, keys from env only), the tier → provider/model mapping in config, a per-tier cost cap per video (token budget, cut the transcript to the top candidates first), cost per video logged, and an eval comparing the providers' picks with the heuristic ranking. API keys and billing accounts are NEEDS_HUMAN items when this starts
 - [ ] Payments through a payment provider (NEEDS_HUMAN: business details, account)
 - [ ] Automation for the top tier: watch a YouTube channel or Twitch streamer, make clips from every new video/VOD automatically, and optionally auto-post the best ones on a schedule to the connected accounts
 - [ ] Capacity: paid tiers need paid servers; plan the move beyond the single free server
