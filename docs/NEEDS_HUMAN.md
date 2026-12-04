@@ -72,6 +72,7 @@ re-checks open items every night and moves resolved ones to the bottom.
 
 ### H-008: Pick the website design (M6.5) — resolved 2026-12-03
 - **Owner's answer:** **Design 2, "Confetti"** (bright and playful, the 1-2-3 flow). Implement it in the real web app.
+- **Done 2026-12-04** (D-039): the real web app now uses it; screenshots in `docs/design/screenshots/web-confetti-*.png`.
 
 
 ### H-005: Which links should the site accept? — resolved 2026-11-21

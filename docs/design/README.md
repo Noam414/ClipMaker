@@ -1,5 +1,12 @@
 # ClipMaker website: 5 designs to choose from (M6.5)
 
+> **Chosen: Design 2 "Confetti"** (owner, 2026-12-03, H-008). Built into the real web app on 2026-12-04 (D-039).
+> Screenshots of the live app with real clips:
+>
+> ![](screenshots/web-confetti-home.png) ![](screenshots/web-confetti-project.png)
+>
+> ![](screenshots/web-confetti-phone.png)
+
 Five clearly different looks for the two main pages (home with upload/link/options, and the project page
 with the clip gallery) plus the phone view. Every mockup is plain static HTML: open
 `docs/design/<n>-<name>/index.html` (or `project.html`) in a browser and resize the window to see the

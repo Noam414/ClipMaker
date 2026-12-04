@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 
@@ -84,6 +85,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     app.state.engine = engine
     app.state.worker = worker
     app.state.janitor = janitor
+    # Design 2 "Confetti" (D-039): its stylesheet and self-hosted fonts (no font CDN).
+    app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
     from clipmaker import visitor as vis
 

@@ -3,197 +3,207 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ClipMaker</title>
-  <style>
-    :root { --bg: #0f1115; --panel: #181b22; --fg: #f2f2f2; --accent: #ffb020; --muted: #8a8f98; --bad: #ff5a5a; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-    main { max-width: 720px; margin: 0 auto; padding: 48px 16px; }
-    h1 { margin: 0 0 8px; font-size: 2rem; }
-    h1 span { color: var(--accent); }
-    h2 { margin: 32px 0 0; font-size: 1.1rem; }
-    p { color: var(--muted); line-height: 1.5; }
-    form { background: var(--panel); border: 2px dashed #2c313c; border-radius: 12px; padding: 24px; text-align: center; }
-    form.link { margin-top: 12px; border-style: solid; }
-    label.rights { display: block; margin: 8px 0; font-size: 14px; }
-    label.layout { display: block; margin: 0 0 12px; font-size: 14px; }
-    label.layout select { margin-left: 6px; font: inherit; }
-    input[type=url] { display: block; width: 100%; box-sizing: border-box; margin: 12px 0; padding: 10px; border-radius: 8px;
-                      border: 1px solid #2c313c; background: transparent; color: inherit; font: inherit; }
-    form.drag { border-color: var(--accent); }
-    input[type=file] { display: block; margin: 12px auto; color: var(--muted); max-width: 100%; }
-    button { background: var(--accent); color: #111; border: 0; border-radius: 8px; padding: 10px 20px; font-weight: 700; cursor: pointer; }
-    button:disabled { opacity: .5; cursor: default; }
-    #status { margin-top: 24px; background: var(--panel); border-radius: 12px; padding: 16px; }
-    .bar { height: 10px; background: #2c313c; border-radius: 5px; overflow: hidden; margin: 8px 0; }
-    .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
-    .err { color: var(--bad); white-space: pre-wrap; }
-    ul { list-style: none; padding: 0; }
-    li { padding: 8px 0; border-top: 1px solid #2c313c; }
-    li a { color: var(--accent); }
-    .score { color: var(--muted); font-size: .9em; }
-    details.brand { background: var(--panel); border-radius: 12px; padding: 12px 16px; margin: 0 0 16px; font-size: 14px; }
-    details.brand summary { cursor: pointer; font-weight: 600; }
-    details.brand label { display: block; margin: 10px 0; }
-    details.brand input[type=color] { vertical-align: middle; margin-left: 6px; width: 48px; height: 28px; border: 0; background: none; }
-    details.brand .saved { color: var(--muted); }
-    details.brand input[type=file] { margin: 6px 0 0; }
-    details.brand #brand_delete { background: transparent; color: var(--fg); border: 1px solid #2c313c; }
-    footer.credits { max-width: 960px; margin: 24px auto; padding: 0 16px; font-size: 12px; opacity: .6; }
-  </style>
+  <meta name="theme-color" content="#fff6ea">
+  <title>ClipMaker: long videos into short clips</title>
+  <link rel="stylesheet" href="/static/confetti.css">
 </head>
 <body>
-  <main>
-    <h1>Clip<span>Maker</span></h1>
-    <p>Turn long videos into short vertical clips. Upload a video and ClipMaker finds the best moments,
-       reframes them to 9:16 (or square / landscape) and adds captions.</p>
-    <label class="layout">Aspect ratio
-      <select id="aspect">
-        <option value="9:16">9:16 vertical (TikTok, Reels, Shorts)</option>
-        <option value="1:1">1:1 square</option>
-        <option value="16:9">16:9 landscape</option>
-      </select>
-    </label>
-    <label class="layout">Layout
-      <select id="layout">
-        <option value="single">Follow the speaker</option>
-        <option value="split">Split screen when two people don't fit</option>
-      </select>
-    </label>
-    <label class="layout">Caption style
-      <select id="caption_style">
-        <option value="bold">Bold (spoken word in yellow)</option>
-        <option value="box">Box</option>
-        <option value="pop">Pop (upper case)</option>
-        <option value="basic">Basic (no highlight)</option>
-      </select>
-    </label>
-    <label class="layout"><input type="checkbox" id="emoji"> Emoji above key words</label>
-    <label class="layout"><input type="checkbox" id="use_brand"> Use my brand kit</label>
-    <details class="brand" id="brand-kit">
-      <summary>Brand kit: your logo, colours and caption font</summary>
-      <form id="brand" class="brand-form" style="border:0;padding:0;text-align:left;background:none">
-        <label>Accent colour (spoken word, title card, progress bar)<input type="color" id="brand_colour" value="#ffb020"></label>
-        <label>Caption text colour<input type="color" id="brand_text" value="#ffffff"></label>
-        <label>Logo (PNG with transparency, or JPEG; max 2 MB) <input type="file" id="brand_logo" accept=".png,.jpg,.jpeg"></label>
-        <label>Logo corner
-          <select id="brand_pos"><option value="top-right">Top right</option><option value="top-left">Top left</option>
-            <option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option></select></label>
-        <label>Caption font (.ttf or .otf; max 8 MB) <input type="file" id="brand_font" accept=".ttf,.otf"></label>
-        <p class="saved" id="brand_saved">No brand kit saved yet.</p>
-        <button type="submit" id="brand_save">Save brand kit</button>
-        <button type="button" id="brand_delete">Delete</button>
-        <div class="err" id="brand_error"></div>
+<header class="top">
+  <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+  <nav>{% if recent %}<a href="#recent-videos">My videos</a>{% endif %}<a class="chip" href="#brand-kit" id="brand_link">Brand kit</a></nav>
+</header>
+
+<main class="home">
+  <section class="hero">
+    <span class="sticker s1" aria-hidden="true">9:16!</span>
+    <span class="sticker s2" aria-hidden="true">captions ✓</span>
+    <h1>Your long video,<br>now in <mark>bite-size</mark> clips.</h1>
+    <p class="lead">Drop in a podcast, talk or stream. ClipMaker finds the good bits, keeps the speaker in frame and adds bouncy captions.</p>
+  </section>
+
+  <ol class="steps">
+    <li class="card step-1">
+      <h2><span class="num">1</span> Bring your video</h2>
+      <form id="upload" class="drop">
+        <div class="drop-art" aria-hidden="true">🎬</div>
+        <strong>Drag it here</strong>
+        <span class="hint">or <label class="link-btn">pick a file<input type="file" id="file" name="file" accept="video/*" class="visually-hidden"></label></span>
+        <span class="picked" id="picked" aria-live="polite"></span>
       </form>
-    </details>
-    <form id="upload">
-      <strong>Drop a video here or choose a file</strong>
-      <input type="file" id="file" name="file" accept="video/*">
-      <button id="go" type="submit">Make clips</button>
-    </form>
-    <form id="link" class="link">
-      <strong>…or paste a link (a video file, YouTube or Twitch)</strong>
-      <input type="url" id="url" name="url" placeholder="https://www.youtube.com/watch?v=…" required>
-      <label class="rights"><input type="checkbox" id="rights"> I own this video or have the rights to use it</label>
-      <button id="go-link" type="submit">Import link</button>
-    </form>
-    <section id="status" hidden>
-      <div id="label">Uploading…</div>
-      <div class="bar"><div id="fill"></div></div>
-      <div id="error" class="err"></div>
-    </section>
-    {% if recent %}
-    <h2>Recent videos</h2>
-    <ul id="recent">
-      {% for p in recent %}<li><a href="/projects/{{ p.id }}">{{ p.name }}</a>
-        <span class="score">{{ p.status }} · {{ p.clips }} clip{{ "" if p.clips == 1 else "s" }}</span></li>{% endfor %}
+      <div class="or"><span>or paste a link</span></div>
+      <form id="link" class="url">
+        <label for="url" class="visually-hidden">Video link</label>
+        <input type="url" id="url" name="url" placeholder="YouTube, Twitch or a video file link" required>
+        <button class="btn blue" id="go-link" type="submit">Grab it</button>
+      </form>
+      <label class="tick"><input type="checkbox" id="rights"> It's mine, or I have the rights to use it</label>
+    </li>
+
+    <li class="card step-2" id="look">
+      <h2><span class="num">2</span> Pick the look</h2>
+      <fieldset class="choices" id="aspect">
+        <legend>Shape</legend>
+        <div class="opts">
+          <label><input type="radio" name="aspect" value="9:16" checked><span><i class="shape tall" aria-hidden="true"></i>Tall 9:16</span></label>
+          <label><input type="radio" name="aspect" value="1:1"><span><i class="shape sq" aria-hidden="true"></i>Square 1:1</span></label>
+          <label><input type="radio" name="aspect" value="16:9"><span><i class="shape wide" aria-hidden="true"></i>Wide 16:9</span></label>
+        </div>
+      </fieldset>
+      <fieldset class="choices" id="caption_style">
+        <legend>Captions</legend>
+        <div class="opts caps">
+          <label><input type="radio" name="caption_style" value="bold" checked><span class="c bold" aria-label="Bold: spoken word in yellow">so <b>this</b> is</span></label>
+          <label><input type="radio" name="caption_style" value="box"><span class="c box" aria-label="Box around the spoken word">so <b>this</b> is</span></label>
+          <label><input type="radio" name="caption_style" value="pop"><span class="c pop" aria-label="Pop: upper case">SO <b>THIS</b></span></label>
+          <label><input type="radio" name="caption_style" value="basic"><span class="c basic" aria-label="Basic: no highlight">so this is</span></label>
+        </div>
+      </fieldset>
+      <fieldset class="choices" id="layout">
+        <legend>Two people talking?</legend>
+        <div class="opts two">
+          <label><input type="radio" name="layout" value="single" checked><span>Follow who talks</span></label>
+          <label><input type="radio" name="layout" value="split"><span>Split screen</span></label>
+        </div>
+      </fieldset>
+      <div class="toggles">
+        <label class="pill-check"><input type="checkbox" id="emoji"><span>😄 Emoji</span></label>
+        <label class="pill-check"><input type="checkbox" id="use_brand"><span>🎨 My brand kit</span></label>
+      </div>
+      <details class="brand" id="brand-kit">
+        <summary>Edit brand kit</summary>
+        <form id="brand">
+          <div class="brand-row">
+            <label>Accent <input type="color" id="brand_colour" value="#ff5b3a" title="Spoken word, title card, progress bar"></label>
+            <label>Text <input type="color" id="brand_text" value="#ffffff" title="Caption text colour"></label>
+            <label>Logo corner <select id="brand_pos"><option value="top-right">Top right</option><option value="top-left">Top left</option>
+              <option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option></select></label>
+          </div>
+          <div class="brand-row">
+            <label class="file">🖼 Logo (PNG or JPEG, max 2 MB)<input type="file" id="brand_logo" accept=".png,.jpg,.jpeg"></label>
+            <label class="file">🔤 Caption font (.ttf/.otf, max 8 MB)<input type="file" id="brand_font" accept=".ttf,.otf"></label>
+          </div>
+          <p class="saved" id="brand_saved">No brand kit saved yet.</p>
+          <button class="btn small" type="submit" id="brand_save">Save kit</button>
+          <button class="btn small white" type="button" id="brand_delete">Delete</button>
+          <div class="err" id="brand_error" role="alert"></div>
+        </form>
+      </details>
+    </li>
+
+    <li class="card step-3">
+      <h2><span class="num">3</span> Get your clips</h2>
+      <button class="btn big" id="go" type="submit" form="upload">Make my clips ✨</button>
+      <p class="small">Clips show up one by one as soon as they're ready.</p>
+      <section class="progress" id="status" hidden aria-live="polite">
+        <div class="ptop"><strong id="label">Uploading…</strong><span id="pct"></span></div>
+        <div class="track"><div id="fill"></div></div>
+        <div id="error" class="err" role="alert"></div>
+      </section>
+    </li>
+  </ol>
+
+  {% if recent %}
+  <section class="recent" id="recent-videos">
+    <h2>Your videos</h2>
+    <ul class="tiles" id="recent">
+      {% for p in recent %}<li><a class="tile" href="/projects/{{ p.id }}"><b dir="auto">{{ p.name }}</b>
+        <span>{{ p.clips }} clip{{ "" if p.clips == 1 else "s" }} · {{ {"done": "ready", "failed": "oops, failed", "queued": "waiting…", "running": "cooking…"}.get(p.status, p.status) }}</span></a></li>{% endfor %}
     </ul>
-    {% endif %}
-    <p>Version {{ version }}</p>
-  </main>
-  <footer class="credits">Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0.</footer>
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const form = $("upload"), fileInput = $("file");
-    function show(label, frac) {
-      $("status").hidden = false;
-      $("label").textContent = label;
-      $("fill").style.width = Math.round(frac * 100) + "%";
+  </section>
+  {% endif %}
+</main>
+<footer class="foot">ClipMaker {{ version }} · Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0 · Font: Rubik, SIL OFL 1.1</footer>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const form = $("upload"), fileInput = $("file");
+  const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+  function options() {
+    return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"),
+            emoji: $("emoji").checked, brand: $("use_brand").checked};
+  }
+  function busy(on) { $("go").disabled = on; $("go-link").disabled = on; }
+  function show(label, frac) {
+    $("status").hidden = false;
+    $("label").textContent = label;
+    $("pct").textContent = frac > 0 && frac < 1 ? Math.round(frac * 100) + "%" : "";
+    $("fill").style.width = Math.round(frac * 100) + "%";
+  }
+  async function poll(jobId, projectId) {
+    const r = await fetch(`/api/jobs/${jobId}`);
+    const job = await r.json();
+    if (job.status === "failed") {
+      show("Oops, that didn't work", 1); $("error").textContent = (job.error || "").split("\n")[0]; busy(false); return;
     }
-    async function poll(jobId, projectId) {
-      const r = await fetch(`/api/jobs/${jobId}`);
-      const job = await r.json();
-      if (job.status === "failed") {
-        show("Failed", 1); $("error").textContent = (job.error || "").split("\n")[0]; $("go").disabled = false; return;
-      }
-      if (job.status !== "done" && job.clips_ready > 0) {
-        location.href = `/projects/${projectId}`; return;  // first clip is ready: the gallery fills in from here
-      }
-      if (job.status !== "done") {
-        show(job.status === "queued" ? (job.queue_ahead ? `Waiting in queue: ${job.queue_ahead} video${job.queue_ahead === 1 ? "" : "s"} ahead of you…` : "Waiting in queue…") : job.stage === "download" ? `Downloading the video… ${Math.round(100 * job.progress)}%` : `Working: ${job.stage}`, job.progress);
-        setTimeout(() => poll(jobId, projectId), 1000); return;
-      }
-      show("Done", 1);
-      location.href = `/projects/${projectId}`;
+    if (job.status !== "done" && job.clips_ready > 0) {
+      location.href = `/projects/${projectId}`; return;  // first clip is ready: the gallery fills in from here
     }
-    function upload(file) {
-      if (!file) return;
-      $("go").disabled = true; $("error").textContent = "";
-      const data = new FormData(); data.append("file", file); data.append("layout", $("layout").value);
-      data.append("caption_style", $("caption_style").value); data.append("emoji", $("emoji").checked);
-      data.append("aspect", $("aspect").value); data.append("brand", $("use_brand").checked);
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/projects");
-      xhr.upload.onprogress = (e) => e.lengthComputable && show(`Uploading… ${Math.round(100 * e.loaded / e.total)}%`, e.loaded / e.total);
-      xhr.onload = () => {
-        let body = {}; try { body = JSON.parse(xhr.responseText); } catch (e) {}
-        if (xhr.status !== 201) { show("Upload failed", 0); $("error").textContent = body.detail || xhr.statusText; $("go").disabled = false; return; }
-        show("Waiting in queue…", 0); poll(body.job_id, body.project_id);
-      };
-      xhr.onerror = () => { show("Upload failed", 0); $("go").disabled = false; };
-      xhr.send(data);
+    if (job.status !== "done") {
+      show(job.status === "queued" ? (job.queue_ahead ? `Waiting in line: ${job.queue_ahead} video${job.queue_ahead === 1 ? "" : "s"} ahead of you…` : "Waiting in line…") : job.stage === "download" ? "Downloading the video…" : `Working: ${job.stage}…`, job.progress);
+      setTimeout(() => poll(jobId, projectId), 1000); return;
     }
-    $("link").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      $("go-link").disabled = true; $("error").textContent = "";
-      show("Checking the link…", 0);
-      const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
-                                                    body: JSON.stringify({url: $("url").value, rights: $("rights").checked, layout: $("layout").value,
-                                                                          caption_style: $("caption_style").value, emoji: $("emoji").checked,
-                                                                          aspect: $("aspect").value, brand: $("use_brand").checked})});
-      const body = await r.json();
-      if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; $("go-link").disabled = false; return; }
-      poll(body.job_id, body.project_id);
-    });
-    function showBrand(b) {
-      const parts = [];
-      if (b.colour) { parts.push(`accent ${b.colour}`); $("brand_colour").value = b.colour.toLowerCase(); }
-      if (b.text_colour) { parts.push(`text ${b.text_colour}`); $("brand_text").value = b.text_colour.toLowerCase(); }
-      if (b.logo) { parts.push(`logo (${b.logo_position.replace("-", " ")})`); $("brand_pos").value = b.logo_position; }
-      if (b.font) parts.push(`font “${b.font}”`);
-      $("brand_saved").textContent = parts.length ? `Saved: ${parts.join(", ")}.` : "No brand kit saved yet.";
-      $("use_brand").checked = parts.length > 0; $("use_brand").disabled = parts.length === 0;
+    show("Done!", 1);
+    location.href = `/projects/${projectId}`;
+  }
+  function upload(file) {
+    if (!file) {
+      if ($("url").value) return $("link").requestSubmit();  // "Make my clips" with only a link pasted
+      show("Pick a video first", 0); $("error").textContent = "Drop a video file in step 1, pick one, or paste a link."; return;
     }
-    fetch("/api/brand").then((r) => r.json()).then((b) => showBrand(b.brand || {})).catch(() => {});
-    $("brand").addEventListener("submit", async (e) => {
-      e.preventDefault(); $("brand_error").textContent = "";
-      const data = new FormData();
-      data.append("colour", $("brand_colour").value); data.append("text_colour", $("brand_text").value);
-      data.append("logo_position", $("brand_pos").value);
-      if ($("brand_logo").files[0]) data.append("logo", $("brand_logo").files[0]);
-      if ($("brand_font").files[0]) data.append("font", $("brand_font").files[0]);
-      const r = await fetch("/api/brand", {method: "POST", body: data});
-      const body = await r.json();
-      if (!r.ok) { $("brand_error").textContent = body.detail || "Error"; return; }
-      showBrand(body.brand);
-    });
-    $("brand_delete").addEventListener("click", async () => {
-      await fetch("/api/brand", {method: "DELETE"}); showBrand({});
-    });
-    form.addEventListener("submit", (e) => { e.preventDefault(); upload(fileInput.files[0]); });
-    form.addEventListener("dragover", (e) => { e.preventDefault(); form.classList.add("drag"); });
-    form.addEventListener("dragleave", () => form.classList.remove("drag"));
-    form.addEventListener("drop", (e) => { e.preventDefault(); form.classList.remove("drag"); upload(e.dataTransfer.files[0]); });
-  </script>
+    busy(true); $("error").textContent = "";
+    const data = new FormData(); data.append("file", file);
+    for (const [k, v] of Object.entries(options())) data.append(k, v);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/projects");
+    xhr.upload.onprogress = (e) => e.lengthComputable && show("Uploading…", e.loaded / e.total);
+    xhr.onload = () => {
+      let body = {}; try { body = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status !== 201) { show("Upload failed", 0); $("error").textContent = body.detail || xhr.statusText; busy(false); return; }
+      show("Waiting in line…", 0); poll(body.job_id, body.project_id);
+    };
+    xhr.onerror = () => { show("Upload failed", 0); busy(false); };
+    xhr.send(data);
+  }
+  $("link").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    busy(true); $("error").textContent = "";
+    show("Checking the link…", 0);
+    const r = await fetch("/api/projects/link", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                  body: JSON.stringify({url: $("url").value, rights: $("rights").checked, ...options()})});
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { show("Can't import this link", 1); $("error").textContent = body.detail || "Error"; busy(false); return; }
+    poll(body.job_id, body.project_id);
+  });
+  function showBrand(b) {
+    const parts = [];
+    if (b.colour) { parts.push(`accent ${b.colour}`); $("brand_colour").value = b.colour.toLowerCase(); }
+    if (b.text_colour) { parts.push(`text ${b.text_colour}`); $("brand_text").value = b.text_colour.toLowerCase(); }
+    if (b.logo) { parts.push(`logo (${b.logo_position.replace("-", " ")})`); $("brand_pos").value = b.logo_position; }
+    if (b.font) parts.push(`font “${b.font}”`);
+    $("brand_saved").textContent = parts.length ? `Saved: ${parts.join(", ")}.` : "No brand kit saved yet.";
+    $("use_brand").checked = parts.length > 0; $("use_brand").disabled = parts.length === 0;
+  }
+  fetch("/api/brand").then((r) => r.json()).then((b) => showBrand(b.brand || {})).catch(() => {});
+  $("brand_link").addEventListener("click", () => { $("brand-kit").open = true; });
+  $("brand").addEventListener("submit", async (e) => {
+    e.preventDefault(); $("brand_error").textContent = "";
+    const data = new FormData();
+    data.append("colour", $("brand_colour").value); data.append("text_colour", $("brand_text").value);
+    data.append("logo_position", $("brand_pos").value);
+    if ($("brand_logo").files[0]) data.append("logo", $("brand_logo").files[0]);
+    if ($("brand_font").files[0]) data.append("font", $("brand_font").files[0]);
+    const r = await fetch("/api/brand", {method: "POST", body: data});
+    const body = await r.json();
+    if (!r.ok) { $("brand_error").textContent = body.detail || "Error"; return; }
+    showBrand(body.brand);
+  });
+  $("brand_delete").addEventListener("click", async () => {
+    await fetch("/api/brand", {method: "DELETE"}); showBrand({});
+  });
+  fileInput.addEventListener("change", () => { $("picked").textContent = fileInput.files[0] ? `✓ ${fileInput.files[0].name}` : ""; });
+  form.addEventListener("submit", (e) => { e.preventDefault(); upload(fileInput.files[0]); });
+  form.addEventListener("dragover", (e) => { e.preventDefault(); form.classList.add("drag"); });
+  form.addEventListener("dragleave", () => form.classList.remove("drag"));
+  form.addEventListener("drop", (e) => { e.preventDefault(); form.classList.remove("drag"); upload(e.dataTransfer.files[0]); });
+</script>
 </body>
 </html>

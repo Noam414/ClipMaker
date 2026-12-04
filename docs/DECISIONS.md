@@ -12,6 +12,16 @@ Template:
 - How to reverse:
 ```
 
+## D-039: Design 2 "Confetti" in the real web app: one shared stylesheet served from /static (2026-12-04)
+- Decision: the owner's pick (H-008) is implemented in `src/clipmaker/web/templates/{index,project}.html` with one stylesheet `src/clipmaker/web/static/confetti.css` and the self-hosted Rubik fonts (`static/fonts/`, Latin + Hebrew, SIL OFL 1.1, from `@fontsource/rubik` 5.3.0), mounted by FastAPI at `/static`. The inline `<style>` blocks are gone. The mockup's look is kept (cream paper, ink outlines, offset shadows, sticker labels, the 1-2-3 flow, score badges), with these changes for the real app:
+  - **Contrast:** every colour with white text on it is darkened to meet WCAG AA 4.5:1 (`--tomato-deep #d63a17` for buttons/badges, `--sky #2f5cf0`); the bright mockup tomato stays only on decorative shapes.
+  - **Options as radio groups** (shape, captions, two-people layout) inside `<fieldset>`s with legends, keyboard focus rings; the old element ids (`aspect`, `layout`, `caption_style`, ...) stay on the fieldsets so the API contract and tests don't change.
+  - **Editing stays per clip** (a "Edit captions / trim" panel on each card) rather than the mockup's single edit card under the gallery: it keeps the tested edit flow and works the same on phones.
+  - "Make my clips" uploads the picked file, or imports the pasted link if no file is picked; "Grab it" imports the link straight away.
+  - Real `<video>` players replace the mockup's posters; the cards' tilt is removed on phones and while a card has an open panel.
+- Alternatives considered: copying the mockup's CSS verbatim (fails contrast on the white-on-tomato buttons); a CSS framework (adds a build step, D-001 says no Node build).
+- How to reverse: the previous dark templates are in git history (before this commit); the routes and JS ids didn't change, so the old templates drop back in. Delete `static/` and the `/static` mount in `web/app.py`.
+
 ## D-038: Website design mockups as static HTML with shared real data; self-hosted OFL fonts (2026-12-03)
 - Decision: the 5 M6.5 designs live in `docs/design/<n>-<name>/` as plain HTML + one CSS file each (home and project page, responsive for phones), not as Jinja templates, so the owner can open them without running anything. Clip cards are filled by `assets/render.js` from `assets/data.js`, which `scripts/design_mockups.py data` builds from the eval's real clips (posters are 270x480 JPEG frames). `scripts/design_mockups.py shots` takes desktop (1280 px) and phone (390 px) screenshots with Playwright, height-capped and quantised to 256 colours (~2 MB total for everything in `docs/design/`).
 - Fonts: Space Grotesk, JetBrains Mono, Heebo, Rubik, Frank Ruhl Libre, Secular One, Varela Round — all SIL OFL 1.1, `.woff2` from the `@fontsource` npm packages, self-hosted (Latin + Hebrew subsets with `unicode-range`). Every design has a font that covers Hebrew.
