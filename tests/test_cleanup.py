@@ -173,3 +173,20 @@ def test_too_long_upload_fails_job_with_readable_message(tmp_path, tiny_video, m
     assert app.state.worker.run_once() == "failed"
     job = client.get(f"/api/jobs/{job_id}").json()
     assert job["error"].startswith("This video is 0 minutes long; the limit here is 0.02 minutes") and not calls
+
+
+def test_upload_length_follows_the_shared_setting(tiny_video, monkeypatch):
+    import pytest
+
+    from clipmaker.fetch import FetchError
+    from clipmaker.jobs import check_upload_length
+
+    monkeypatch.delenv("CLIPMAKER_MAX_UPLOAD_MINUTES", raising=False)
+    monkeypatch.setenv("CLIPMAKER_MAX_MINUTES", "0.02")  # 1.2 s, the 3 s video is too long
+    with pytest.raises(FetchError, match="the limit here is 0.02 minutes"):
+        check_upload_length(tiny_video)
+    monkeypatch.setenv("CLIPMAKER_MAX_UPLOAD_MINUTES", "0")  # the older upload setting still wins
+    check_upload_length(tiny_video)
+    monkeypatch.delenv("CLIPMAKER_MAX_UPLOAD_MINUTES")
+    monkeypatch.setenv("CLIPMAKER_MAX_MINUTES", "0")
+    check_upload_length(tiny_video)

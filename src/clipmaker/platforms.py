@@ -30,7 +30,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from clipmaker.fetch import MAX_BYTES, MAX_SECONDS, FetchError
+from clipmaker.fetch import MAX_BYTES, FetchError, limit_seconds, limit_text
 
 PLATFORM_HOSTS = {
     "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
@@ -191,11 +191,13 @@ def friendly_error(stderr: str) -> str:
 
 
 def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
-                max_bytes: int = MAX_BYTES, max_seconds: float = MAX_SECONDS) -> Path:
+                max_bytes: int = MAX_BYTES, max_seconds: float | None = None) -> Path:
     """Download only the audio of a platform link into `dest_dir`; returns the file path.
 
     Raises FetchError with a user-safe message (bot check, private video, too long...).
     """
+    max_seconds = limit_seconds(max_seconds)
+    length_filter = [] if max_seconds == float("inf") else ["--match-filters", f"duration <=? {int(max_seconds)}"]
     config = config or YtdlpConfig.from_env()
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -207,7 +209,7 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
         shutil.copyfile(config.cookies_file, cookies_copy)
     cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy),
            "-f", "bestaudio/best", "--max-filesize", str(max_bytes),
-           "--match-filters", f"duration <=? {int(max_seconds)}",
+           *length_filter,
            "-o", str(dest_dir / "audio.%(ext)s"), "--no-progress",
            "--print", "after_move:filepath", "--", url]
     try:
@@ -222,7 +224,7 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     if not lines or not Path(lines[-1]).is_file():
         # yt-dlp skips (exit 0, no file) when a match filter or the size limit rejects it
         if "does not pass filter" in proc.stdout + proc.stderr:
-            raise FetchError(f"The video is too long (limit {int(max_seconds // 60)} minutes).")
+            raise FetchError(f"The video is too long (limit {limit_text(max_seconds)}).")
         if "larger than max-filesize" in (proc.stdout + proc.stderr).lower():
             raise FetchError(f"The file is too big (limit {max_bytes // 1024 ** 2} MB).")
         raise FetchError(friendly_error(proc.stderr))
@@ -236,7 +238,7 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
         raise FetchError("The downloaded file isn't audio or video ffmpeg can read.") from exc
     if info.duration > max_seconds:
         out.unlink(missing_ok=True)
-        raise FetchError(f"The video is too long (limit {int(max_seconds // 60)} minutes).")
+        raise FetchError(f"The video is too long (limit {limit_text(max_seconds)}).")
     return out
 
 

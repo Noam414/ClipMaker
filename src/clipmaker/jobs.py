@@ -68,15 +68,18 @@ def _clip_row(project_id: int, job_id: int, c: dict) -> Clip:
 
 
 def check_upload_length(source: Path) -> None:
-    """Free-tier guardrail (D-029): `CLIPMAKER_MAX_UPLOAD_MINUTES` (0 = no limit, the kit sets
-    60, like the link limit) fails an uploaded video that is too long, before any work."""
+    """Length guardrail (D-029, D-040): fails an uploaded video that is too long, before any work.
+    The limit is `CLIPMAKER_MAX_MINUTES` (default 240, the same as for links; 0 = no limit), or the
+    older `CLIPMAKER_MAX_UPLOAD_MINUTES` when that is set (it then wins, 0 = no limit)."""
     import os
 
-    limit = float(os.environ.get("CLIPMAKER_MAX_UPLOAD_MINUTES", "0") or 0)
-    if limit <= 0:
-        return
-    from clipmaker.fetch import FetchError
+    from clipmaker.fetch import FetchError, limit_seconds
     from clipmaker.media import probe
+
+    legacy = os.environ.get("CLIPMAKER_MAX_UPLOAD_MINUTES", "").strip()
+    limit = float(legacy) if legacy else limit_seconds() / 60
+    if limit <= 0 or limit == float("inf"):
+        return
 
     try:
         duration = probe(source).duration or 0.0

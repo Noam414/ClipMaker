@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-040: One length limit for every source, default 4 hours (2026-12-04)
+- Decision: `CLIPMAKER_MAX_MINUTES` (default 240 = 4 h; 0 = no limit) is read at call time by `fetch.limit_seconds()` and used by direct links, HLS, the loopback relay, yt-dlp platforms and uploads. Functions still take an explicit `max_seconds` (tests use it). The older `CLIPMAKER_MAX_UPLOAD_MINUTES` keeps working and wins for uploads when set, so existing servers don't change behaviour silently; the Oracle kit now sets `CLIPMAKER_MAX_MINUTES=240` instead. Errors say "limit 4 hours" / "limit 90 minutes".
+- Changes: local uploads were unlimited by default; they are now capped at 4 h like links (set 0 for no limit).
+- Why: the owner wants recorded live streams over 1 h (2026-12-03). One setting is simpler to explain and to set on the server than one per source. The 4 GB byte limit (`fetch.MAX_BYTES`) is unchanged: platforms and HLS download audio first, so a 4 h stream's audio (~230 MB at 128 kb/s) fits easily; a single 4 h MP4 file link above 4 GB is still refused with a clear message.
+- How to reverse: set `CLIPMAKER_MAX_MINUTES=60`, or change `DEFAULT_MAX_MINUTES` in `fetch.py`.
+
 ## D-039: Design 2 "Confetti" in the real web app: one shared stylesheet served from /static (2026-12-04)
 - Decision: the owner's pick (H-008) is implemented in `src/clipmaker/web/templates/{index,project}.html` with one stylesheet `src/clipmaker/web/static/confetti.css` and the self-hosted Rubik fonts (`static/fonts/`, Latin + Hebrew, SIL OFL 1.1, from `@fontsource/rubik` 5.3.0), mounted by FastAPI at `/static`. The inline `<style>` blocks are gone. The mockup's look is kept (cream paper, ink outlines, offset shadows, sticker labels, the 1-2-3 flow, score badges), with these changes for the real app:
   - **Contrast:** every colour with white text on it is darkened to meet WCAG AA 4.5:1 (`--tomato-deep #d63a17` for buttons/badges, `--sky #2f5cf0`); the bright mockup tomato stays only on decorative shapes.

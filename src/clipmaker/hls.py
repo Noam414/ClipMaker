@@ -195,7 +195,8 @@ class Stream:
         return self.video.duration
 
 
-def resolve(url: str, opener=None, max_seconds: float = fetch.MAX_SECONDS) -> Stream:
+def resolve(url: str, opener=None, max_seconds: float | None = None) -> Stream:
+    max_seconds = fetch.limit_seconds(max_seconds)
     opener = opener or fetch.build_opener()
     text, base = _get_playlist(url, opener)
     if "#EXT-X-STREAM-INF:" not in text:
@@ -216,7 +217,7 @@ def resolve(url: str, opener=None, max_seconds: float = fetch.MAX_SECONDS) -> St
             low_pl = video if low.uri == best.uri else parse_media(_get_playlist(low.uri, opener)[0], low.uri)
             stream = Stream(video, None, low_pl, True)
     if stream.duration > max_seconds:
-        raise FetchError(f"The video is too long (limit {int(max_seconds // 60)} minutes).")
+        raise FetchError(f"The video is too long (limit {fetch.limit_text(max_seconds)}).")
     return stream
 
 
@@ -262,7 +263,7 @@ def _ext(pl: MediaPlaylist) -> str:
 
 
 def fetch_audio(url: str, dest, max_bytes: int = fetch.MAX_BYTES,
-                max_seconds: float = fetch.MAX_SECONDS, progress=None) -> Path:
+                max_seconds: float | None = None, progress=None) -> Path:
     """Save only the audio of an HLS link to `dest` (.m4a)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -375,7 +376,7 @@ def section_source(url: str, dest_dir: Path, pad: float = SECTION_PAD_S):
 
 
 def download(url: str, dest, max_bytes: int = fetch.MAX_BYTES,
-             max_seconds: float = fetch.MAX_SECONDS, progress=None) -> Path:
+             max_seconds: float | None = None, progress=None) -> Path:
     """The whole HLS video as one local .mp4 (stream copy)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)

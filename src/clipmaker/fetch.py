@@ -35,7 +35,8 @@ from clipmaker.media import probe
 log = logging.getLogger(__name__)
 
 MAX_BYTES = 4 * 1024 ** 3  # 4 GB
-MAX_SECONDS = 60 * 60  # D-013 guardrail: videos up to 60 minutes
+DEFAULT_MAX_MINUTES = 240  # long recorded lives (owner 2026-12-03); was 60 (D-013)
+MAX_SECONDS = DEFAULT_MAX_MINUTES * 60  # the default limit; callers resolve the live value with limit_seconds()
 MAX_REDIRECTS = 5
 TIMEOUT_S = 30
 USER_AGENT = "ClipMaker/0.1 (+https://github.com/Noam414/ClipMaker)"
@@ -163,12 +164,35 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url: str, dest: Path, max_bytes: int = MAX_BYTES, max_seconds: float = MAX_SECONDS,
+def limit_seconds(value: float | None = None) -> float:
+    """The longest video ClipMaker accepts, in seconds: `value` if given, else `CLIPMAKER_MAX_MINUTES`
+    (default 240 = 4 h; 0 = no limit). One setting for links, HLS, platforms and uploads (D-040)."""
+    if value is not None:
+        return value
+    raw = os.environ.get("CLIPMAKER_MAX_MINUTES", "").strip()
+    try:
+        minutes = float(raw) if raw else DEFAULT_MAX_MINUTES
+    except ValueError:
+        log.warning("CLIPMAKER_MAX_MINUTES=%r is not a number; using %d", raw, DEFAULT_MAX_MINUTES)
+        minutes = DEFAULT_MAX_MINUTES
+    return float("inf") if minutes <= 0 else minutes * 60
+
+
+def limit_text(seconds: float) -> str:
+    """'60 minutes', '4 hours', '90 minutes' for error messages."""
+    minutes = seconds / 60
+    if minutes >= 120 and minutes % 60 == 0:
+        return f"{minutes / 60:g} hours"
+    return f"{minutes:g} minutes"
+
+
+def download(url: str, dest: Path, max_bytes: int = MAX_BYTES, max_seconds: float | None = None,
              progress=None) -> Path:
     """Download `url` to `dest` within the limits, then check it's a video of allowed length.
 
     `progress(fraction)` is called while streaming when the server sends a Content-Length.
     """
+    max_seconds = limit_seconds(max_seconds)
     check_url(url)
     opener = build_opener()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -208,7 +232,7 @@ def download(url: str, dest: Path, max_bytes: int = MAX_BYTES, max_seconds: floa
         raise FetchError("The link isn't a video or audio file.")
     if info.duration > max_seconds:
         tmp.unlink(missing_ok=True)
-        raise FetchError(f"The video is too long (limit {int(max_seconds // 60)} minutes).")
+        raise FetchError(f"The video is too long (limit {limit_text(max_seconds)}).")
     os.replace(tmp, dest)
     return dest
 

@@ -149,7 +149,7 @@ def _run_ffmpeg(cmd: list[str], r) -> None:
 
 
 def fetch_audio(url: str, dest, max_bytes: int = fetch.MAX_BYTES,
-                max_seconds: float = fetch.MAX_SECONDS):
+                max_seconds: float | None = None):
     """Save only the first audio track of a direct link (`-vn`, stream copy) to `dest`
     (.m4a). For a single MP4 the video bytes still pass through (they're interleaved), but
     nothing but the audio is written to disk."""
@@ -157,6 +157,8 @@ def fetch_audio(url: str, dest, max_bytes: int = fetch.MAX_BYTES,
 
     from clipmaker.media import probe, require_tool
 
+    max_seconds = fetch.limit_seconds(max_seconds)
+    cap = [] if max_seconds == float("inf") else ["-t", str(max_seconds + 1)]
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.stem + ".part" + dest.suffix)
@@ -164,10 +166,10 @@ def fetch_audio(url: str, dest, max_bytes: int = fetch.MAX_BYTES,
         with relay(url, max_bytes) as r:
             _run_ffmpeg([require_tool("ffmpeg"), "-v", "error", "-y", *FFMPEG_INPUT,
                          "-i", r.local_url, "-map", "0:a:0", "-vn", "-c:a", "copy",
-                         "-t", str(max_seconds + 1), str(tmp)], r)
+                         *cap, str(tmp)], r)
         info = probe(tmp)
         if info.duration > max_seconds:
-            raise fetch.FetchError(f"The video is too long (limit {int(max_seconds // 60)} minutes).")
+            raise fetch.FetchError(f"The video is too long (limit {fetch.limit_text(max_seconds)}).")
     except Exception:
         tmp.unlink(missing_ok=True)
         raise

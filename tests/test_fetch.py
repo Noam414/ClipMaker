@@ -233,3 +233,19 @@ def test_pinned_https_verifies_certificate_for_the_name(pinned, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_one_length_setting_for_all_sources(monkeypatch, tmp_path):
+    """D-040: CLIPMAKER_MAX_MINUTES (default 4 h) is the limit everywhere; explicit values still win."""
+    from clipmaker import fetch
+
+    monkeypatch.delenv("CLIPMAKER_MAX_MINUTES", raising=False)
+    assert fetch.limit_seconds() == 240 * 60 and fetch.limit_text(fetch.limit_seconds()) == "4 hours"
+    monkeypatch.setenv("CLIPMAKER_MAX_MINUTES", "90")
+    assert fetch.limit_seconds() == 5400 and fetch.limit_text(5400) == "90 minutes"
+    assert fetch.limit_seconds(30) == 30  # an explicit argument wins
+    monkeypatch.setenv("CLIPMAKER_MAX_MINUTES", "0")
+    assert fetch.limit_seconds() == float("inf")
+    monkeypatch.setenv("CLIPMAKER_MAX_MINUTES", "lots")
+    assert fetch.limit_seconds() == 240 * 60  # junk falls back to the default
+    assert fetch.limit_text(60 * 60) == "60 minutes"
