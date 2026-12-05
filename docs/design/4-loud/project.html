@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project · ClipMaker · Design 4 · Loud</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="index.html">CLIP<span>MAKER</span></a>
+  <nav><a href="index.html#recent">My videos</a><a href="index.html#kit">Brand kit</a></nav>
+</header>
+<section class="p-hero">
+  <div>
+    <a class="back" href="index.html">← ALL VIDEOS</a>
+    <h1><span data-p="count"></span> clips ready</h1>
+    <p><span data-p="name"></span> · best first · 9:16 · gone in ~21 h</p>
+  </div>
+  <a class="btn" href="#">DOWNLOAD ALL ↓</a>
+</section>
+
+<main class="project">
+  <div class="feed" id="cards"></div>
+
+  <section class="editbar" aria-label="Edit clip">
+    <h2>EDIT CLIP #1</h2>
+    <label>Caption text<textarea dir="auto" data-p-value="text"></textarea></label>
+    <div style="display:grid;gap:14px;align-content:start">
+      <label>Hook title<input dir="auto" data-p-value="title"></label>
+      <div class="pair"><label>Start (s)<input data-p-value="start"></label><label>End (s)<input data-p-value="end"></label></div>
+      <button class="btn" type="button">RE-RENDER →</button>
+    </div>
+  </section>
+</main>
+<footer class="foot">CLIPMAKER · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 4 “Loud” mockup</footer>
+
+<template id="card">
+  <article class="clip">
+    <span class="rank" data-f="n"></span>
+    <div class="poster" data-poster>
+      <div class="score"><span data-f="score"></span><small>SCORE</small></div>
+      <span class="dur" data-f="dur"></span>
+    </div>
+    <h3 dir="auto" data-f="title"></h3>
+    <p class="sub">From <span data-f="at"></span></p>
+    <div class="btns"><a class="btn" href="#">DOWNLOAD</a><a class="btn out" href="#">EDIT</a></div>
+  </article>
+</template>
+<script src="../assets/data.js"></script>
+<script src="../assets/render.js"></script>
+</body>
+</html>
