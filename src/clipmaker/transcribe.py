@@ -81,15 +81,28 @@ def spread_words(text: str, start: float, end: float) -> list[Word]:
 
 
 def load_audio(path: str | Path):
+    """Mono 16 kHz float32 samples in [-1, 1].
+
+    ffmpeg writes float32 to a temporary file that numpy reads in one go, so only one copy
+    of the audio is in RAM (piping int16 through `capture_output` held the pipe chunks, the
+    joined bytes and the float copy: 1.4 GB just after decoding 2 h of audio, now 0.5 GB; D-041).
+    """
+    import tempfile
+
     import numpy as np
 
-    proc = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-f", "s16le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
-        capture_output=True,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg audio decode failed: {proc.stderr.decode(errors='replace')[:300]}")
-    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    with tempfile.TemporaryDirectory(prefix="clipmaker-audio-") as tmp:
+        raw = Path(tmp) / "audio.f32"
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-f", "f32le", "-ac", "1",
+             "-ar", str(SAMPLE_RATE), "-y", str(raw)],
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg audio decode failed: {proc.stderr.decode(errors='replace')[:300]}")
+        audio = np.fromfile(raw, dtype=np.float32)
+    np.clip(audio, -1.0, 1.0, out=audio)
+    return audio
 
 
 def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[float, object]]:
