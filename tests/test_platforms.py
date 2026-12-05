@@ -78,6 +78,16 @@ class _FakeSite(http.server.BaseHTTPRequestHandler):
             type(self).fail_next -= 1
             self.send_error(type(self).fail_code)
             return
+        if self.path.endswith("/live.m3u8"):
+            # a live HLS playlist: segments, no #EXT-X-ENDLIST (yt-dlp then reports is_live)
+            body = (b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n"
+                    b"#EXTINF:4.0,\nseg7.ts\n#EXTINF:4.0,\nseg8.ts\n")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if not self.path.endswith("/talk.m4a"):
             self.send_error(404)
             return
@@ -234,3 +244,32 @@ def test_is_transient(stderr, transient):
     from clipmaker.platforms import is_transient
 
     assert is_transient(stderr) is transient
+
+
+def test_still_live_stream_is_refused_with_a_clear_message(fake_site, tmp_path):
+    from clipmaker.platforms import LIVE_NOW_MESSAGE
+
+    _FakeSite.seen.clear()
+    with pytest.raises(FetchError) as err:
+        fetch_audio(f"{fake_site}/live.m3u8", tmp_path / "job", _local_config(retries=0))
+    assert str(err.value) == LIVE_NOW_MESSAGE
+    assert not any(p["path"].endswith(".ts") for p in _FakeSite.seen)  # nothing was captured
+    assert not list((tmp_path / "job").glob("audio*"))
+
+
+def test_still_live_without_a_length_limit(fake_site, tmp_path):
+    from clipmaker.platforms import LIVE_NOW_MESSAGE
+
+    with pytest.raises(FetchError, match="still live"):
+        fetch_audio(f"{fake_site}/live.m3u8", tmp_path / "job", _local_config(retries=0),
+                    max_seconds=float("inf"))
+    assert LIVE_NOW_MESSAGE.startswith("This stream is still live")
+
+
+@pytest.mark.parametrize("stderr", ["ERROR: [youtube] abc: This live event will begin in 3 hours.",
+                                    "ERROR: [youtube] abc: Premieres in 20 minutes"])
+def test_upcoming_stream_message_and_no_retry(stderr):
+    from clipmaker.platforms import LIVE_UPCOMING_MESSAGE, friendly_error, is_transient
+
+    assert friendly_error(stderr) == LIVE_UPCOMING_MESSAGE
+    assert not is_transient(stderr + " HTTP Error 503")

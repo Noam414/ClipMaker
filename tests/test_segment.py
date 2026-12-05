@@ -68,3 +68,29 @@ def test_select_drops_weak_but_never_returns_empty():
     assert [(c.first, c.last) for c in select_clips(cands)] == [(0, 2)]
     assert [(c.first, c.last) for c in select_clips([_c(0, 2, 0.3), _c(3, 5, 0.4)])] == [(3, 5)]
     assert len(select_clips(cands, max_clips=1)) == 1
+
+
+def test_auto_max_clips_grows_with_length(monkeypatch):
+    from clipmaker.segment import auto_max_clips
+
+    monkeypatch.delenv("CLIPMAKER_MAX_CLIPS", raising=False)
+    assert auto_max_clips(0) == 5
+    assert auto_max_clips(10 * 60) == 5
+    assert auto_max_clips(30 * 60) == 5
+    assert auto_max_clips(44 * 60) == 5
+    assert auto_max_clips(45 * 60) == 6
+    assert auto_max_clips(60 * 60) == 7
+    assert auto_max_clips(2 * 3600) == 11
+    assert auto_max_clips(4 * 3600) == 15
+    assert auto_max_clips(10 * 3600) == 15
+
+
+def test_auto_max_clips_env_override(monkeypatch):
+    from clipmaker.segment import auto_max_clips
+
+    monkeypatch.setenv("CLIPMAKER_MAX_CLIPS", "9")
+    assert auto_max_clips(60) == 9
+    monkeypatch.setenv("CLIPMAKER_MAX_CLIPS", "nope")
+    assert auto_max_clips(60) == 5
+    monkeypatch.setenv("CLIPMAKER_MAX_CLIPS", "0")
+    assert auto_max_clips(2 * 3600) == 11

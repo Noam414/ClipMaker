@@ -107,6 +107,28 @@ def _candidates(sentences: list[Sentence], min_s: float, max_s: float, clean_gap
     return out
 
 
+BASE_MAX_CLIPS = 5        # up to BASE_MAX_CLIPS_UNTIL_MIN minutes of input
+BASE_MAX_CLIPS_UNTIL_MIN = 30
+EXTRA_CLIP_EVERY_MIN = 15  # one more clip per this many minutes beyond that
+CEILING_MAX_CLIPS = 15
+
+
+def auto_max_clips(duration_s: float) -> int:
+    """How many clips to aim for, by input length (D-041).
+
+    5 clips up to 30 min, then one more per 15 min, at most 15: 60 min -> 7,
+    2 h -> 11, 4 h -> 15. `CLIPMAKER_MAX_CLIPS` (a positive integer) overrides it.
+    """
+    import os
+
+    env = os.environ.get("CLIPMAKER_MAX_CLIPS", "").strip()
+    if env.isdigit() and int(env) > 0:
+        return int(env)
+    minutes = max(0.0, float(duration_s or 0.0)) / 60.0
+    extra = int(max(0.0, minutes - BASE_MAX_CLIPS_UNTIL_MIN) // EXTRA_CLIP_EVERY_MIN)
+    return min(CEILING_MAX_CLIPS, BASE_MAX_CLIPS + extra)
+
+
 def select_clips(candidates: list[Candidate], max_clips: int = 5, min_score: float = 0.6) -> list[Candidate]:
     """Pick up to max_clips non-overlapping candidates maximizing the sum of (score - min_score).
 

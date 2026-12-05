@@ -100,7 +100,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--language", default=None, help="speech language code, e.g. en or he (default: auto-detect)")
     parser.add_argument("--no-transcribe", action="store_true", help="skip speech-to-text")
     parser.add_argument("--no-captions", action="store_true", help="don't burn in captions")
-    parser.add_argument("--max-clips", type=int, default=5)
+    parser.add_argument("--max-clips", type=int, default=None,
+                        help="most clips to make (default: by length, 5 up to 30 min, up to 15 for 4 h; "
+                             "or CLIPMAKER_MAX_CLIPS)")
     parser.add_argument("--keep-pauses", action="store_true", help="don't shorten long pauses")
     parser.add_argument("--caption-style", choices=["basic", "bold", "box", "pop"], default="bold",
                         help="caption look; all but 'basic' highlight the spoken word")

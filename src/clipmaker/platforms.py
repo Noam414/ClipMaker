@@ -41,6 +41,12 @@ POT_PLUGIN_MODULE = "yt_dlp_plugins.extractor.getpot_bgutil_http"
 TIMEOUT_S = 30 * 60
 log = logging.getLogger(__name__)
 
+LIVE_NOW_MESSAGE = ("This stream is still live. Wait until it ends, then paste the link to the "
+                    "recording (the past broadcast / VOD).")
+LIVE_UPCOMING_MESSAGE = ("This stream or premiere hasn't started yet. Wait until it has ended, "
+                         "then paste the link to the recording.")
+_LIVE_TAG = "clipmaker-live-status:"
+
 # yt-dlp error text -> message that is safe and useful to show users.
 _ERRORS = (
     (("sign in to confirm your age", "age-restricted", "inappropriate for some users"),
@@ -54,6 +60,8 @@ _ERRORS = (
      "This video is private or members-only, so it can't be imported. Upload the file instead."),
     (("video unavailable", "this video has been removed", "does not exist"),
      "The video is unavailable (removed, region-locked or a wrong link)."),
+    (("this live event will begin", "premieres in", "premiere will begin", "is_upcoming"),
+     LIVE_UPCOMING_MESSAGE),
     (("is offline", "the channel is not currently live"),
      "The stream is offline. Use a link to a past broadcast (VOD) or a clip."),
     (("http error 500", "http error 502", "http error 503", "http error 504"),
@@ -154,7 +162,8 @@ _TRANSIENT = ("http error 429", "too many requests", "http error 500", "http err
               "http error 503", "http error 504", "timed out", "connection reset",
               "temporarily unavailable", "remote end closed connection", "not a bot")
 _FINAL = ("confirm your age", "private video", "members-only", "video unavailable",
-          "has been removed", "does not exist", "is offline", "not currently live")
+          "has been removed", "does not exist", "is offline", "not currently live",
+          "this live event will begin", "premieres in", "premiere will begin")
 
 
 def is_transient(stderr: str) -> bool:
@@ -197,7 +206,10 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     Raises FetchError with a user-safe message (bot check, private video, too long...).
     """
     max_seconds = limit_seconds(max_seconds)
-    length_filter = [] if max_seconds == float("inf") else ["--match-filters", f"duration <=? {int(max_seconds)}"]
+    # Streams that are still live are refused (no live capture, D-041). The live status is
+    # printed at the pre_process stage, which runs before the match filter, so a rejection
+    # can be told apart from "too long".
+    match = "!is_live" if max_seconds == float("inf") else f"duration <=? {int(max_seconds)} & !is_live"
     config = config or YtdlpConfig.from_env()
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -209,7 +221,8 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
         shutil.copyfile(config.cookies_file, cookies_copy)
     cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy),
            "-f", "bestaudio/best", "--max-filesize", str(max_bytes),
-           *length_filter,
+           "--match-filters", match,
+           "--print", f"pre_process:{_LIVE_TAG}%(live_status)s",
            "-o", str(dest_dir / "audio.%(ext)s"), "--no-progress",
            "--print", "after_move:filepath", "--", url]
     try:
@@ -221,6 +234,15 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
         log.warning("yt-dlp audio download failed (exit %s): %s", proc.returncode, stderr_digest(proc.stderr))
         raise FetchError(friendly_error(proc.stderr))
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    status = next((ln[len(_LIVE_TAG):] for ln in lines if ln.startswith(_LIVE_TAG)), "")
+    lines = [ln for ln in lines if not ln.startswith(_LIVE_TAG)]
+    if status == "is_live":
+        for ln in lines:  # nothing should have been written; never keep a partial capture
+            if Path(ln).is_file():
+                Path(ln).unlink(missing_ok=True)
+        raise FetchError(LIVE_NOW_MESSAGE)
+    if status == "is_upcoming":
+        raise FetchError(LIVE_UPCOMING_MESSAGE)
     if not lines or not Path(lines[-1]).is_file():
         # yt-dlp skips (exit 0, no file) when a match filter or the size limit rejects it
         if "does not pass filter" in proc.stdout + proc.stderr:

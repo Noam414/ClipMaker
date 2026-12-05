@@ -28,7 +28,7 @@ def render_workers(n_clips: int) -> int:
 
 
 def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | None = None,
-                 transcribe: bool = True, max_clips: int = 5,
+                 transcribe: bool = True, max_clips: int | None = None,
                  render: bool = True, captions: bool = True,
                  remove_dead_air: bool = True, reframe: bool = True,
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
@@ -88,6 +88,13 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
 
         for cid, llm in blend_scores(candidates, scorer_from_env()).items():
             parts[cid]["llm"] = round(llm, 3)
+        if not max_clips or max_clips < 1:
+            from clipmaker.segment import auto_max_clips
+
+            # duration of the speech span when the container reports none (e.g. bare audio)
+            span = info.duration or (sentences[-1].end if sentences else 0.0)
+            max_clips = auto_max_clips(span)
+        result["max_clips"] = max_clips
         for n, c in enumerate(select_clips(candidates, max_clips=max_clips), 1):
             result["clips"].append({
                 "id": f"clip_{n:02d}", "start": round(c.start, 3), "end": round(c.end, 3),
