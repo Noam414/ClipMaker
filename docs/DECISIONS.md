@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-044: Energy gate before VAD, VAD in parallel blocks (2026-12-06)
+- Decision: `transcribe.active_regions` computes the RMS of every 0.5 s frame (in blocks, so the memory-mapped audio is never loaded whole), skips near-silent stretches (below -50 dBFS) of 2 s or more while keeping one frame of margin on each side, and splits active regions longer than ~7.5 min near every 5 min at their quietest frame. `vad_chunks` runs a fresh Silero detector on each region, on one thread per core (sherpa-onnx releases the GIL: 2 threads ran VAD 1.55x faster than one on `long_talk`), and joins the chunks in order.
+- Measured VAD time (2 x86 cores): `long_talk` 2.45 → 1.46 s, `podcast_landscape` 0.24 → 0.15 s, `live_stream` 0.47 → 0.33 s (23 % of it is room tone, skipped). Speech found stays the same within ~1 % (511.0 vs 512.3 s on `long_talk`; 185 → 184 chunks, because a region edge lands in a pause). Eval and 2 h bench numbers: see the 2026-12-06 log.
+- Alternatives considered: feeding zeros to one detector for quiet stretches (still runs the model); one detector with `reset()` per region (same result, no parallelism); splitting at fixed points without looking at energy (can cut a word in half).
+- Why: owner request 2026-12-03, step (2): VAD was ~25 % of the transcription stage and runs before any decoding starts. Gaming streams are rarely near-silent, so the parallel blocks matter more than the gate there; the gate pays off on talks with breaks and on "be right back" stretches.
+- How to reverse: `GATE_DBFS = -200` leaves only digital silence gated; `vad_chunks(..., workers=1)` runs the blocks one after the other; `VAD_BLOCK_S = 1e9` stops splitting.
+
 ## D-043: Drop isolated speech blips; a "recorded game stream" audio fixture (2026-12-06)
 - Decision: after VAD, `transcribe.drop_blips` removes speech runs shorter than 1.0 s that have no other speech within 5 s on both sides (unless that would remove everything). New audio-only fixture `live_stream` (~2.4 min, generated in `make_test_videos.py`, listed under `audio_fixtures` in the manifest): four talk blocks separated by 30 s of room tone, 30 s of synthetic music and 40 s of game sounds (beeps, noise bursts) with two isolated one-word shouts ("Wow!", "No!"). The eval transcribes it and reports `live_wer`, `live_stray_speech_s` and `live_stray_lines` (transcript lines that overlap no real speech, ±0.5 s; `metrics.stray_speech`). Transcript cache format bumped to 2.
 - Measured before the change: Silero VAD already ignores the room tone, music and game noise entirely; the only stray lines were the two shouts ("Wow", "No."), 1.1 s in total. After: 0 stray lines.

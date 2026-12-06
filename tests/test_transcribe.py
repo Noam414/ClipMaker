@@ -240,3 +240,44 @@ def test_live_stream_has_no_stray_lines(manifest, monkeypatch):
     tr = transcribe(FIXTURES / gt["file"], "en")
     assert stray_speech(tr.to_dict()["segments"], gt["speech_segments"])["stray_lines"] == 0
     assert len(tr.segments) >= 8
+
+
+def test_active_regions_skip_long_silence_only():
+    """D-044: near-silent stretches >= 2 s are skipped with a 0.5 s margin; short pauses stay."""
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE, active_regions
+
+    sr = SAMPLE_RATE
+    rng = np.random.default_rng(1)
+    loud = lambda s: (rng.standard_normal(int(s * sr)) * 0.1).astype(np.float32)  # noqa: E731
+    quiet = lambda s: (rng.standard_normal(int(s * sr)) * 0.001).astype(np.float32)  # noqa: E731 (-60 dBFS)
+    audio = np.concatenate([loud(5), quiet(1), loud(5), quiet(10), loud(3)])
+    regions = [(a / sr, b / sr) for a, b in active_regions(audio)]
+    assert regions == [(0.0, 11.5), (20.5, 24.0)]  # the 1 s pause stays inside; 10 s skipped
+    assert active_regions(np.zeros(0, np.float32)) == []
+    assert active_regions(np.zeros(5 * sr, np.float32)) == []
+
+
+def test_active_regions_split_long_speech_at_a_quiet_point():
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE, active_regions
+
+    sr = SAMPLE_RATE
+    audio = np.full(100 * sr, 0.1, np.float32)
+    audio[51 * sr:51 * sr + sr // 2] = 0.01  # the quietest frame near the 50 s mark
+    regions = active_regions(audio, block_s=50.0)
+    assert regions == [(0, 51 * sr), (51 * sr, 100 * sr)]
+
+
+def test_vad_blocks_in_parallel_match_one_thread(manifest):
+    from clipmaker import models
+    from clipmaker.transcribe import load_audio, vad_chunks
+
+    from conftest import FIXTURES
+
+    audio = load_audio(FIXTURES / manifest["fixtures"]["podcast_landscape"]["file"])
+    one = vad_chunks(audio, models.silero_vad(), workers=1)
+    two = vad_chunks(audio, models.silero_vad(), workers=2)
+    assert [(round(s, 3), len(x)) for s, x in one] == [(round(s, 3), len(x)) for s, x in two]

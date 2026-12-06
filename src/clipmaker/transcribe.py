@@ -122,9 +122,81 @@ def clipped(samples):
 VAD_BUFFER_S = 120  # the detector only buffers the current speech run (<= max_chunk_s) plus padding
 
 
-def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[float, object]]:
-    """Speech runs as (start seconds, samples). The samples are views into `audio`, not copies,
-    so the speech isn't held twice (D-042); the detector's own buffer is bounded too."""
+GATE_FRAME_S = 0.5     # energy gate resolution
+GATE_DBFS = -50.0      # frames quieter than this (RMS) are near-silent
+GATE_MIN_GAP_S = 2.0   # only near-silent stretches at least this long are skipped
+VAD_BLOCK_S = 300.0    # longer active regions are split into blocks of about this size
+
+
+def active_regions(audio, frame_s: float = GATE_FRAME_S, dbfs: float = GATE_DBFS,
+                   min_gap_s: float = GATE_MIN_GAP_S, block_s: float = VAD_BLOCK_S) -> list[tuple[int, int]]:
+    """Sample ranges worth running VAD on (D-044): near-silent stretches of `min_gap_s` or more
+    are skipped (keeping one frame of margin on each side), and long regions are split at
+    their quietest frame near every `block_s`, so blocks can go through VAD in parallel."""
+    import numpy as np
+
+    frame = int(frame_s * SAMPLE_RATE)
+    n = len(audio) // frame + (1 if len(audio) % frame else 0)
+    if n == 0:
+        return []
+    rms = np.empty(n, np.float32)
+    step = frame * 128
+    for b in range(0, len(audio), step):  # in blocks: the audio may be a memory map
+        x = np.asarray(audio[b:b + step], dtype=np.float32)
+        k = len(x) // frame
+        i = b // frame
+        if k:
+            rms[i:i + k] = np.sqrt(np.mean(np.square(x[:k * frame].reshape(k, frame)), axis=1))
+        if len(x) % frame:
+            rms[i + k] = np.sqrt(np.mean(np.square(x[k * frame:])))
+    loud = rms >= 10 ** (dbfs / 20)
+    active = loud.copy()
+    active[1:] |= loud[:-1]  # one frame of margin before and after anything loud
+    active[:-1] |= loud[1:]
+    regions: list[list[int]] = []
+    min_gap = int(round(min_gap_s / frame_s))
+    i = 0
+    while i < n:
+        if not active[i]:
+            i += 1
+            continue
+        j = i
+        while j < n and active[j]:
+            j += 1
+        if regions and i - regions[-1][1] < min_gap:
+            regions[-1][1] = j  # a short quiet gap: keep it inside the region
+        else:
+            regions.append([i, j])
+        i = j
+    block = max(1, int(block_s / frame_s))
+    out: list[tuple[int, int]] = []
+    for a, b in regions:
+        while b - a > block + block // 2:  # cut near a + block, at the quietest frame
+            lo, hi = a + block - block // 10, a + block + block // 10
+            cut = lo + int(np.argmin(rms[lo:hi]))
+            out.append((a, cut))
+            a = cut
+        out.append((a, b))
+    return [(a * frame, min(b * frame, len(audio))) for a, b in out]
+
+
+def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0,
+               workers: int | None = None) -> list[tuple[float, object]]:
+    """Speech runs as (start seconds, samples), in order. The samples are views into `audio`,
+    not copies (D-042). Near-silent stretches are skipped and the rest goes through VAD in
+    blocks on parallel threads (D-044; sherpa-onnx releases the GIL while it runs)."""
+    regions = active_regions(audio)
+    workers = max(1, min(workers or _threads(), len(regions) or 1))
+    if workers == 1:
+        parts = [_vad_region(audio, a, b, vad_model, max_chunk_s) for a, b in regions]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            parts = list(pool.map(lambda r: _vad_region(audio, r[0], r[1], vad_model, max_chunk_s), regions))
+    return [c for part in parts for c in part]
+
+
+def _vad_region(audio, lo: int, hi: int, vad_model: Path, max_chunk_s: float) -> list[tuple[float, object]]:
+    """Silero VAD over audio[lo:hi] with a fresh detector; starts are absolute."""
     import sherpa_onnx
 
     cfg = sherpa_onnx.VadModelConfig()
@@ -138,15 +210,15 @@ def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[
 
     def drain():
         while not vad.empty():
-            start = vad.front.start
+            start = lo + vad.front.start
             n = len(vad.front.samples)
             chunks.append((start / SAMPLE_RATE, audio[start:start + n]))
             vad.pop()
 
     window = cfg.silero_vad.window_size or 512
     block = window * 2000  # clip ~64 s at a time, not the whole file
-    for b in range(0, len(audio), block):
-        part = clipped(audio[b:b + block])
+    for b in range(lo, hi, block):
+        part = clipped(audio[b:min(b + block, hi)])
         for i in range(0, len(part), window):
             vad.accept_waveform(part[i:i + window])
             drain()
