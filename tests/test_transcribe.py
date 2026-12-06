@@ -119,3 +119,72 @@ def test_parallel_decoding_matches_one_worker(manifest, monkeypatch):
     monkeypatch.setenv("CLIPMAKER_ASR_WORKERS", "2")
     two = transcribe(path, language="en").to_dict()
     assert one == two and len(one["segments"]) > 3
+
+
+def _tone_with_gaps(path):
+    """3 s silence, 2 s of loud (clipping) noise, 3 s silence as a float WAV (values beyond 1)."""
+    import subprocess
+
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "anoisesrc=d=8:a=1.0:c=white,volume=4:enable='between(t,3,5)',"
+                    "volume=0:enable='lt(t,3)+gt(t,5)'", "-ar", "16000", "-ac", "1",
+                    "-c:a", "pcm_f32le", str(path)], check=True)
+
+
+def test_load_audio_is_a_readonly_map_of_a_deleted_file(tmp_path):
+    """D-042: the decoded audio is memory-mapped, not held in process memory, and no temp file is left."""
+    import glob
+    import tempfile
+
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE, clipped, load_audio
+
+    src = tmp_path / "noise.wav"
+    _tone_with_gaps(src)
+    before = set(glob.glob(os.path.join(tempfile.gettempdir(), "clipmaker-audio-*")))
+    audio = load_audio(src)
+    assert set(glob.glob(os.path.join(tempfile.gettempdir(), "clipmaker-audio-*"))) == before
+    assert abs(len(audio) - 8 * SAMPLE_RATE) < SAMPLE_RATE // 10
+    if os.name != "nt":
+        assert isinstance(audio, np.memmap) and not audio.flags.writeable
+    assert np.abs(audio).max() > 1.0  # the loud part is not clipped in the map ...
+    part = clipped(audio[3 * SAMPLE_RATE:5 * SAMPLE_RATE])
+    assert part.dtype == np.float32 and np.abs(part).max() <= 1.0  # ... only in model input
+    assert float(np.abs(audio[: 2 * SAMPLE_RATE]).max()) == 0.0
+
+
+def test_load_audio_of_a_file_without_audio(tmp_path):
+    import subprocess
+
+    from clipmaker.transcribe import load_audio
+
+    src = tmp_path / "silent.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1",
+                    "-an", str(src)], check=True)
+    try:
+        audio = load_audio(src)
+    except RuntimeError:
+        return  # ffmpeg refuses "no audio stream": fine, the pipeline reports it
+    assert len(audio) == 0
+
+
+def test_vad_chunks_are_views_into_the_audio(manifest):
+    """D-042: the speech runs are slices of the audio map (no second copy of the speech)."""
+    import numpy as np
+
+    from clipmaker import models
+    from clipmaker.transcribe import SAMPLE_RATE, load_audio, vad_chunks
+
+    from conftest import FIXTURES
+
+    audio = load_audio(FIXTURES / "podcast_landscape.mp4")
+    chunks = vad_chunks(audio, models.silero_vad())
+    assert chunks
+    for start, samples in chunks:
+        assert np.shares_memory(samples, audio)
+        i = round(start * SAMPLE_RATE)
+        assert np.array_equal(samples, audio[i:i + len(samples)])
+        assert len(samples) <= 20.5 * SAMPLE_RATE
+    starts = [s for s, _ in chunks]
+    assert starts == sorted(starts)

@@ -81,18 +81,20 @@ def spread_words(text: str, start: float, end: float) -> list[Word]:
 
 
 def load_audio(path: str | Path):
-    """Mono 16 kHz float32 samples in [-1, 1].
+    """Mono 16 kHz float32 samples (may exceed [-1, 1] slightly: use `clipped()` before a model).
 
-    ffmpeg writes float32 to a temporary file that numpy reads in one go, so only one copy
-    of the audio is in RAM (piping int16 through `capture_output` held the pipe chunks, the
-    joined bytes and the float copy: 1.4 GB just after decoding 2 h of audio, now 0.5 GB; D-041).
+    ffmpeg writes float32 to a temporary file. On Linux/macOS the file is memory-mapped
+    read-only and unlinked right away, so the audio lives in the page cache, which the kernel
+    can drop and re-read, instead of process memory (D-042; before: 0.47 GB of RAM for 2 h of
+    audio, D-041). On Windows, where an open mapped file can't be deleted, it is read into RAM.
     """
     import tempfile
 
     import numpy as np
 
-    with tempfile.TemporaryDirectory(prefix="clipmaker-audio-") as tmp:
-        raw = Path(tmp) / "audio.f32"
+    tmp = tempfile.mkdtemp(prefix="clipmaker-audio-")
+    raw = Path(tmp) / "audio.f32"
+    try:
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-f", "f32le", "-ac", "1",
              "-ar", str(SAMPLE_RATE), "-y", str(raw)],
@@ -100,13 +102,29 @@ def load_audio(path: str | Path):
         )
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg audio decode failed: {proc.stderr.decode(errors='replace')[:300]}")
-        audio = np.fromfile(raw, dtype=np.float32)
-    np.clip(audio, -1.0, 1.0, out=audio)
-    return audio
+        if raw.stat().st_size < 4:
+            return np.zeros(0, np.float32)
+        if os.name == "nt":
+            return np.fromfile(raw, dtype=np.float32)
+        return np.memmap(raw, dtype=np.float32, mode="r")  # the mapping outlives the unlink below
+    finally:
+        raw.unlink(missing_ok=True)
+        os.rmdir(tmp)
+
+
+def clipped(samples):
+    """A [-1, 1] float32 copy of `samples` (a slice of the read-only audio map)."""
+    import numpy as np
+
+    return np.clip(samples, -1.0, 1.0, dtype=np.float32)
+
+
+VAD_BUFFER_S = 120  # the detector only buffers the current speech run (<= max_chunk_s) plus padding
 
 
 def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[float, object]]:
-    import numpy as np
+    """Speech runs as (start seconds, samples). The samples are views into `audio`, not copies,
+    so the speech isn't held twice (D-042); the detector's own buffer is bounded too."""
     import sherpa_onnx
 
     cfg = sherpa_onnx.VadModelConfig()
@@ -115,18 +133,23 @@ def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[
     cfg.silero_vad.min_speech_duration = 0.2
     cfg.silero_vad.max_speech_duration = max_chunk_s
     cfg.sample_rate = SAMPLE_RATE
-    vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=max(60, int(len(audio) / SAMPLE_RATE) + 5))
+    vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=VAD_BUFFER_S)
     chunks: list[tuple[float, object]] = []
 
     def drain():
         while not vad.empty():
-            chunks.append((vad.front.start / SAMPLE_RATE, np.array(vad.front.samples, dtype=np.float32)))
+            start = vad.front.start
+            n = len(vad.front.samples)
+            chunks.append((start / SAMPLE_RATE, audio[start:start + n]))
             vad.pop()
 
     window = cfg.silero_vad.window_size or 512
-    for i in range(0, len(audio), window):
-        vad.accept_waveform(audio[i:i + window])
-        drain()
+    block = window * 2000  # clip ~64 s at a time, not the whole file
+    for b in range(0, len(audio), block):
+        part = clipped(audio[b:b + block])
+        for i in range(0, len(part), window):
+            vad.accept_waveform(part[i:i + window])
+            drain()
     vad.flush()
     drain()
     return chunks
@@ -170,7 +193,7 @@ def speech_sample(chunks, seconds: float = LID_SECONDS):
         total += len(samples)
         if total >= seconds * SAMPLE_RATE:
             break
-    return np.concatenate(parts)[: int(seconds * SAMPLE_RATE)] if parts else np.zeros(0, np.float32)
+    return clipped(np.concatenate(parts)[: int(seconds * SAMPLE_RATE)]) if parts else np.zeros(0, np.float32)
 
 
 def detect_language(samples, whisper_model: str = "base") -> str:
@@ -258,7 +281,7 @@ def _transcribe_audio(audio, language: str | None, model: str | None, whisper_mo
         rec = recognizers.get()
         try:
             stream = rec.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, chunk[1])
+            stream.accept_waveform(SAMPLE_RATE, clipped(chunk[1]))
             rec.decode_stream(stream)
             return stream.result.text.strip()
         finally:

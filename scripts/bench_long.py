@@ -2,7 +2,7 @@
 
 Builds an N-hour audio file by looping the `long_talk` fixture's audio (run
 `scripts/make_test_videos.py` first), then times: decode, transcription (VAD + ASR),
-highlight scoring and clip selection, and reports the peak RAM of this process.
+highlight scoring and clip selection, and reports the peak RAM of this process (all resident pages, and anonymous memory only).
 Render is not included: it only touches the selected clips, so it does not grow with length.
 
     python3 scripts/bench_long.py --hours 2      # prints one JSON line
@@ -20,6 +20,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -39,6 +40,45 @@ def peak_rss_mb() -> float:
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)  # Linux: KiB
 
 
+class AnonPeak:
+    """Peak of `RssAnon` (process memory the kernel can't drop; D-042), sampled every 50 ms.
+    `ru_maxrss` also counts file pages, e.g. the memory-mapped audio, which the page cache
+    can drop under pressure. Linux only; reports None elsewhere."""
+
+    def __init__(self):
+        self.peak_kb = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    @staticmethod
+    def now_kb():
+        try:
+            for line in open("/proc/self/status"):
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1])
+        except OSError:
+            return None
+        return None
+
+    def _run(self):
+        while not self._stop.is_set():
+            kb = self.now_kb()
+            if kb is not None:
+                self.peak_kb = max(self.peak_kb or 0, kb)
+            self._stop.wait(0.05)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+
+    def mb(self):
+        return None if self.peak_kb is None else round(self.peak_kb / 1024, 1)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hours", type=float, default=2.0)
@@ -53,7 +93,7 @@ def main(argv=None) -> int:
     from clipmaker.segment import auto_max_clips, candidate_clips, select_clips, split_sentences
     from clipmaker.transcribe import _transcribe_audio, load_audio
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, AnonPeak() as anon:
         path = args.keep or Path(tmp) / "long.m4a"
         t = time.perf_counter()
         seconds = make_audio(args.hours, path)
@@ -63,6 +103,7 @@ def main(argv=None) -> int:
         audio = load_audio(path)
         decode_s = time.perf_counter() - t
         rss_after_decode = peak_rss_mb()
+        anon_after_decode = anon.mb()
 
         t = time.perf_counter()
         transcript = _transcribe_audio(audio, "en", None, os.environ.get("CLIPMAKER_WHISPER_MODEL", "base"))
@@ -86,6 +127,7 @@ def main(argv=None) -> int:
         "sentences": len(sentences), "candidates": len(candidates),
         "max_clips": n, "clips": len(clips),
         "peak_rss_mb_after_decode": rss_after_decode, "peak_rss_mb": peak_rss_mb(),
+        "peak_anon_mb_after_decode": anon_after_decode, "peak_anon_mb": anon.mb(),
     }
     print(json.dumps(out))
     return 0
