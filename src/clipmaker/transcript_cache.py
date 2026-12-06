@@ -20,7 +20,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-FORMAT = 1  # bump when the transcript format or the ASR pipeline changes its output
+FORMAT = 2  # 2: isolated blips dropped (D-043). Bump when the transcript format or the ASR pipeline changes its output
 DEFAULT_HOURS = 168.0
 
 

@@ -155,7 +155,26 @@ def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0) -> list[tuple[
     return chunks
 
 
-ENGLISH_ENGINES = ("moonshine-base", "moonshine-tiny", "whisper")
+BLIP_MAX_S = 1.0  # a speech run this short ...
+BLIP_GAP_S = 5.0  # ... with this much non-speech on both sides is a blip (D-043)
+
+
+def drop_blips(chunks, max_s: float = BLIP_MAX_S, gap_s: float = BLIP_GAP_S):
+    """Drop isolated speech blips: runs under `max_s` with no other speech within `gap_s` on
+    either side (a single shout over game sounds, a word from a TV in the background). They
+    can't make a clip and only add a stray caption line. Kept if nothing else would remain."""
+    spans = [(start, start + len(samples) / SAMPLE_RATE) for start, samples in chunks]
+    keep = []
+    for i, (start, end) in enumerate(spans):
+        before = start - spans[i - 1][1] if i > 0 else float("inf")
+        after = spans[i + 1][0] - end if i + 1 < len(spans) else float("inf")
+        keep.append(not (end - start < max_s and before >= gap_s and after >= gap_s))
+    if not any(keep):
+        return list(chunks)
+    return [c for c, k in zip(chunks, keep) if k]
+
+
+ENGLISH_ENGINES =("moonshine-base", "moonshine-tiny", "whisper")
 LID_SECONDS = 30.0  # speech used to detect the language when none is given
 
 
@@ -263,7 +282,7 @@ def transcribe(path: str | Path, language: str | None = None, model: str | None 
 def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str) -> Transcript:
     from clipmaker import models
 
-    chunks = vad_chunks(audio, models.silero_vad())
+    chunks = drop_blips(vad_chunks(audio, models.silero_vad()))
     if language is None and chunks:
         language = detect_language(speech_sample(chunks), whisper_model) or None
     engine = f"whisper-{whisper_model}" if model else choose_engine(language, whisper_model)

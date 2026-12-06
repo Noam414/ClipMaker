@@ -309,6 +309,110 @@ def scene_cuts(out_dir, text_ok):
             "scene_cuts": [seg * i for i in range(1, n)], "speech_segments": [], "dead_air": []}
 
 
+# A recorded game stream: talk broken up by long non-speech stretches (owner request
+# 2026-12-03, filter audio before transcription). Audio only; see live_stream().
+LIVE_TALK = [
+    [("Hey everyone, welcome back to the stream. Tonight we finish the castle level.", 0.6, "filler"),
+     ("Here is the trick most players miss. Do not fight the guards at the gate.", 0.5, "hook"),
+     ("Go around through the river and you skip half of the level.", 0.8, "hook")],
+    [("Okay, I am back. Sorry about the quiet, I had to grab some water.", 0.6, "filler"),
+     ("Now watch the timer in the corner while we climb the tower.", 0.8, "story")],
+    [("That song always gets me in the mood for the final boss.", 0.6, "story"),
+     ("The secret is simple. The boss only attacks when you stand still.", 0.8, "hook")],
+    [("And that is how you beat the castle in under ten minutes.", 0.6, "hook"),
+     ("Thanks for watching, and see you all tomorrow night.", 1.0, "filler")],
+]
+LIVE_BLIPS = ["Wow!", "No!"]  # single shouts inside the game stretch: not worth a transcript line
+
+
+def live_stream(out_dir: Path, tmp: Path) -> dict:
+    """~2.5 min of audio: four talk blocks separated by 30 s of quiet room noise, 30 s of
+    music and 40 s of game sounds (beeps, bursts and two isolated one-word shouts).
+    Written as `live_stream.m4a`; returns its manifest entry (speech_segments, blips, nonspeech)."""
+    import numpy as np
+
+    sr = 22050
+    rng = np.random.default_rng(7)
+
+    def speech(lines):  # synth_speech reuses its temp names, so read the WAV right away
+        wav, _, segs, _ = synth_speech(lines, "en-us", tmp)
+        with wave.open(str(wav)) as w:
+            assert w.getframerate() == sr, w.getframerate()
+            x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+        return x, segs
+
+    def room(sec):  # quiet room tone, ~-55 dBFS
+        return (rng.standard_normal(int(sec * sr)) * 0.0018).astype(np.float32)
+
+    def music(sec):  # chords with harmonics plus a soft kick on every beat
+        t = np.arange(int(sec * sr)) / sr
+        y = np.zeros_like(t)
+        chords = [(220.0, 277.2, 329.6), (196.0, 246.9, 293.7), (174.6, 220.0, 261.6), (196.0, 246.9, 329.6)]
+        for k, chord in enumerate(chords * int(sec // 8 + 1)):
+            a, b = int(k * 2 * sr), int((k + 1) * 2 * sr)
+            if a >= len(t):
+                break
+            seg = t[a:b] - t[a]
+            for f in chord:
+                y[a:b] += np.sin(2 * np.pi * f * seg) + 0.3 * np.sin(4 * np.pi * f * seg)
+        beat = (t % 0.5) < 0.08
+        y += beat * np.sin(2 * np.pi * 60 * t) * np.exp(-(t % 0.5) * 30) * 3
+        return (y / np.abs(y).max() * 0.3).astype(np.float32)
+
+    def game(sec, shouts):  # hum + beeps + noise bursts + isolated one-word shouts
+        n = int(sec * sr)
+        t = np.arange(n) / sr
+        y = rng.standard_normal(n) * 0.006 + 0.02 * np.sin(2 * np.pi * 100 * t)
+        for start in np.arange(1.0, sec - 1, 2.5):  # 0.15 s beeps
+            a = int(start * sr)
+            m = int(0.15 * sr)
+            y[a:a + m] += 0.25 * np.sin(2 * np.pi * 880 * t[:m])
+        for start in np.arange(3.2, sec - 1, 7.0):  # 0.4 s "explosions": decaying low noise
+            a = int(start * sr)
+            m = int(0.4 * sr)
+            burst = np.convolve(rng.standard_normal(m), np.ones(30) / 30, mode="same") * 4
+            y[a:a + m] += burst * np.exp(-np.arange(m) / sr * 8)
+        placed = []
+        for k, (x, _) in enumerate(shouts):
+            a = int((sec * (k + 1) / (len(shouts) + 1)) * sr)
+            y[a:a + len(x)] += x
+            placed.append((a / sr, (a + len(x)) / sr))
+        return np.clip(y, -1, 1).astype(np.float32), placed
+
+    shouts = [speech([(w, 0.0, "blip")]) for w in LIVE_BLIPS]
+    pieces, segs, blips, nonspeech = [], [], [], []
+    t = 0.0
+    fillers = [("silence", lambda: (room(30), [])), ("music", lambda: (music(30), [])),
+               ("game", lambda: game(40, shouts))]
+    for i, lines in enumerate(LIVE_TALK):
+        x, ss = speech(lines)
+        pieces.append(x)
+        segs += [{**s, "start": round(s["start"] + t, 3), "end": round(s["end"] + t, 3)} for s in ss]
+        t += len(x) / sr
+        if i < len(fillers):
+            kind, make = fillers[i]
+            y, placed = make()
+            pieces.append(y)
+            nonspeech.append({"start": round(t, 3), "end": round(t + len(y) / sr, 3), "kind": kind})
+            blips += [{"start": round(t + a, 3), "end": round(t + b, 3), "text": w}
+                      for (a, b), w in zip(placed, LIVE_BLIPS)]
+            t += len(y) / sr
+    audio = np.concatenate(pieces + [room(2)])
+    wav_path = tmp / "live_stream.wav"
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(wav_path), "-c:a", "aac", "-b:a", "64k",
+         str(out_dir / "live_stream.m4a")])
+    return {"file": "live_stream.m4a", "language": "en", "duration": round(len(audio) / sr, 3),
+            "speech_segments": segs, "blips": blips, "nonspeech": nonspeech,
+            "notes": "Audio-only transcription fixture: speech should be found in the talk blocks only. "
+                     "Nothing should be transcribed in the silence/music/game stretches, including the "
+                     "isolated one-word shouts listed in 'blips'."}
+
+
 def probe_duration(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
@@ -428,6 +532,9 @@ def main() -> None:
                 "notes": "Speed eval: time_to_all_clips_s and its extrapolation to a 60-min input "
                          "(target <= 300 s, D-013). Content repeats, so clip choice isn't meaningful here.",
             }
+
+        # 7. Audio only: a recorded game stream with long non-speech stretches (transcription eval).
+        manifest["audio_fixtures"] = {"live_stream": live_stream(out, tmp)}
 
     for name, fx in manifest["fixtures"].items():
         fx["probed_duration"] = probe_duration(out / fx["file"])

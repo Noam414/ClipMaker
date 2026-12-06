@@ -330,3 +330,15 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
         summary["extrapolated_60min_s"] = speed.get("extrapolated_60min_s")
         summary["speed_stages_s"] = speed["stages_s"]
     return summary
+
+
+def stray_speech(segments, speech_segments, tolerance: float = 0.5) -> dict:
+    """Transcript lines outside the ground-truth speech (audio-only fixtures, D-043).
+
+    `segments` are transcript segments (dicts with start/end/text). Returns the seconds and
+    count of lines that overlap no ground-truth speech segment widened by `tolerance`."""
+    stray = [s for s in segments
+             if not any(s["start"] < g["end"] + tolerance and s["end"] > g["start"] - tolerance
+                        for g in speech_segments)]
+    return {"stray_speech_s": round(sum(s["end"] - s["start"] for s in stray), 2),
+            "stray_lines": len(stray)}

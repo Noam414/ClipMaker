@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from clipmaker import __version__  # noqa: E402
 from clipmaker.metrics import (aggregate, check_output, contact_sheet, face_inside_rate,  # noqa: E402
-                               score_fixture, split_faces_rate)
+                               score_fixture, split_faces_rate, stray_speech, wer)
 
 ASPECT_FIXTURE = "podcast_landscape"  # M6 (D-034): also rendered as 1:1 and 16:9, one clip each
 from clipmaker.pipeline import run_pipeline  # noqa: E402
@@ -66,6 +66,23 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
     m = {"aspect_valid_rate": round(sum(valid) / len(valid), 4) if valid else None,
          "aspect_face_inside_rate": round(sum(faces) / len(faces), 4) if faces else None}
     print(f"{name} (1:1 + 16:9): {json.dumps(m)}", flush=True)
+    return m
+
+
+def _audio_metrics(name: str, gt: dict) -> dict:
+    """Audio-only fixtures (a recorded stream with long non-speech stretches, D-043): WER,
+    transcript lines outside the real speech, and transcription seconds per input minute."""
+    from clipmaker.transcribe import transcribe
+
+    t0 = time.perf_counter()
+    tr = transcribe(FIXTURES / gt["file"], gt.get("language"))
+    elapsed = time.perf_counter() - t0
+    segs = tr.to_dict()["segments"]
+    ref = " ".join(s["text"] for s in gt["speech_segments"])
+    m = {"wer": round(wer(ref, tr.text), 4), **stray_speech(segs, gt["speech_segments"]),
+         "transcribe_s": round(elapsed, 2),
+         "transcribe_s_per_input_min": round(elapsed / (gt["duration"] / 60), 2)}
+    print(f"{name} (audio): {json.dumps(m)}", flush=True)
     return m
 
 
@@ -115,13 +132,29 @@ def main(argv: list[str] | None = None) -> int:
         if name == ASPECT_FIXTURE and not error:
             per_fixture[name]["metrics"].update(_aspect_metrics(name, gt))
 
+    audio: dict[str, dict] = {}
+    for name, gt in manifest.get("audio_fixtures", {}).items():
+        if args.only and name not in args.only:
+            continue
+        try:
+            audio[name] = _audio_metrics(name, gt)
+        except Exception as exc:
+            audio[name] = {"error": f"{type(exc).__name__}: {exc}"}
+            print(f"{name} (audio): {audio[name]['error']}", flush=True)
+    summary = aggregate(per_fixture)
+    if "live_stream" in audio and "error" not in audio["live_stream"]:
+        live = audio["live_stream"]
+        summary.update({"live_wer": live["wer"], "live_stray_speech_s": live["stray_speech_s"],
+                        "live_stray_lines": live["stray_lines"]})
+    summary["errors"] = summary.get("errors", 0) + sum(1 for r in audio.values() if "error" in r)
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_sha": _git_sha(),
         "version": __version__,
         "eval_seconds": round(time.perf_counter() - started, 1),
-        "summary": aggregate(per_fixture),
+        "summary": summary,
         "fixtures": per_fixture,
+        "audio_fixtures": audio,
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "latest.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -130,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(RESULTS / "history.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     print("summary:", json.dumps(report["summary"]))
-    errors = [n for n, r in per_fixture.items() if r.get("error")]
+    errors = [n for n, r in [*per_fixture.items(), *audio.items()] if r.get("error")]
     return 1 if errors else 0
 
 

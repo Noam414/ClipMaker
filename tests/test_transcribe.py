@@ -188,3 +188,55 @@ def test_vad_chunks_are_views_into_the_audio(manifest):
         assert len(samples) <= 20.5 * SAMPLE_RATE
     starts = [s for s, _ in chunks]
     assert starts == sorted(starts)
+
+
+def _chunks(spans):
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE
+
+    return [(a, np.zeros(int(round((b - a) * SAMPLE_RATE)), np.float32)) for a, b in spans]
+
+
+def test_drop_blips_drops_only_short_isolated_runs():
+    from clipmaker.transcribe import drop_blips
+
+    spans = [(0.0, 3.0), (3.5, 4.0),      # short but right after speech: kept
+             (20.0, 20.6),                # short, 16 s / 9.4 s from other speech: dropped
+             (30.0, 34.0), (40.0, 41.5),  # long enough: kept
+             (60.0, 60.5)]                # short, last, 18.5 s after speech: dropped
+    kept = [round(s, 1) for s, _ in drop_blips(_chunks(spans))]
+    assert kept == [0.0, 3.5, 30.0, 40.0]
+
+
+def test_drop_blips_keeps_everything_when_only_blips_remain():
+    from clipmaker.transcribe import drop_blips
+
+    chunks = _chunks([(1.0, 1.5), (10.0, 10.4)])
+    assert drop_blips(chunks) == chunks
+    assert drop_blips([]) == []
+
+
+def test_stray_speech_counts_lines_outside_the_real_speech():
+    from clipmaker.metrics import stray_speech
+
+    gt = [{"start": 0.0, "end": 5.0}, {"start": 50.0, "end": 55.0}]
+    segs = [{"start": 0.2, "end": 4.8}, {"start": 5.3, "end": 6.0},  # inside / within 0.5 s
+            {"start": 20.0, "end": 20.7}, {"start": 50.1, "end": 54.0}]
+    assert stray_speech(segs, gt) == {"stray_speech_s": 0.7, "stray_lines": 1}
+
+
+def test_live_stream_has_no_stray_lines(manifest, monkeypatch):
+    """D-043: nothing is transcribed in the silence/music/game stretches, shouts included."""
+    from clipmaker.metrics import stray_speech
+    from clipmaker.transcribe import transcribe
+
+    from conftest import FIXTURES
+
+    gt = manifest.get("audio_fixtures", {}).get("live_stream")
+    if gt is None:
+        pytest.skip("live_stream fixture missing: rerun scripts/make_test_videos.py --force")
+    monkeypatch.setenv("CLIPMAKER_TRANSCRIPT_CACHE_HOURS", "0")
+    tr = transcribe(FIXTURES / gt["file"], "en")
+    assert stray_speech(tr.to_dict()["segments"], gt["speech_segments"])["stray_lines"] == 0
+    assert len(tr.segments) >= 8
