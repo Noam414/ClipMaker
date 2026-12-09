@@ -34,6 +34,7 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
                  layout: str = "single", aspect: str = "9:16", brand: dict | None = None,
+                 thorough: bool = False,
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
@@ -68,7 +69,9 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
 
         report("transcribe", 0.02)
 
-        result["transcript"] = run_asr(input_path, language=language).to_dict()
+        # inputs over an hour are pre-scanned unless `thorough` (D-045)
+        result["transcript"] = run_asr(input_path, language=language,
+                                       prescan=False if thorough else None).to_dict()
     result["timings"]["transcribe_seconds"] = round(time.perf_counter() - t0, 3) if info_ok else None
     if result["transcript"] and result["transcript"].get("cached"):
         result["timings"]["transcript_cached"] = True

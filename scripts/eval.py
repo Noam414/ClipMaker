@@ -69,6 +69,31 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
     return m
 
 
+PRESCAN_FIXTURE = "long_talk"
+
+
+def _prescan_metrics(gt: dict, full: dict) -> dict:
+    """D-045: force the pre-scan on (it is automatic only over an hour) and count how many of
+    the full run's clips it still finds."""
+    from clipmaker.highlights import rescore
+    from clipmaker.metrics import clip_recall
+    from clipmaker.segment import candidate_clips, select_clips, split_sentences
+    from clipmaker.transcribe import transcribe
+
+    t0 = time.perf_counter()
+    tr = transcribe(FIXTURES / gt["file"], gt.get("language"), prescan=True)
+    elapsed = time.perf_counter() - t0
+    sentences = split_sentences(tr.to_dict()["segments"])
+    candidates = candidate_clips(sentences)
+    rescore(candidates, sentences)
+    found = [{"start": c.start, "end": c.end} for c in select_clips(candidates, max_clips=full["max_clips"])]
+    info = tr.prescan or {}
+    return {"prescan_clip_recall": round(clip_recall(full["clips"], found) or 0.0, 3),
+            "prescan_kept_speech_share": round(info.get("kept_speech_s", 0) / max(info.get("total_speech_s", 0), 1e-9), 3),
+            "prescan_transcribe_s": round(elapsed, 2),
+            "full_transcribe_s": full.get("timings", {}).get("transcribe_seconds")}
+
+
 def _audio_metrics(name: str, gt: dict) -> dict:
     """Audio-only fixtures (a recorded stream with long non-speech stretches, D-043): WER,
     transcript lines outside the real speech, and transcription seconds per input minute."""
@@ -101,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     per_fixture: dict[str, dict] = {}
+    results: dict[str, dict] = {}
     started = time.perf_counter()
     for name, gt in manifest["fixtures"].items():
         if args.only and name not in args.only:
@@ -113,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # keep evaluating other fixtures
             result, error = None, f"{type(exc).__name__}: {exc}"
         elapsed = time.perf_counter() - t0
+        if result:
+            results[name] = result
         per_fixture[name] = score_fixture(gt, result, out_dir, elapsed, RESULTS / "frames" / name)
         if error:
             per_fixture[name]["error"] = error
@@ -142,6 +170,14 @@ def main(argv: list[str] | None = None) -> int:
             audio[name] = {"error": f"{type(exc).__name__}: {exc}"}
             print(f"{name} (audio): {audio[name]['error']}", flush=True)
     summary = aggregate(per_fixture)
+    if PRESCAN_FIXTURE in results and not (args.only and PRESCAN_FIXTURE not in args.only):
+        try:
+            scan = _prescan_metrics(manifest["fixtures"][PRESCAN_FIXTURE], results[PRESCAN_FIXTURE])
+            per_fixture[PRESCAN_FIXTURE]["metrics"].update(scan)
+            summary["prescan_clip_recall"] = scan["prescan_clip_recall"]
+            print(f"{PRESCAN_FIXTURE} (prescan): {json.dumps(scan)}", flush=True)
+        except Exception as exc:
+            per_fixture[PRESCAN_FIXTURE]["error"] = f"prescan: {type(exc).__name__}: {exc}"
     if "live_stream" in audio and "error" not in audio["live_stream"]:
         live = audio["live_stream"]
         summary.update({"live_wer": live["wer"], "live_stray_speech_s": live["stray_speech_s"],

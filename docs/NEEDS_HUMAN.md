@@ -5,16 +5,6 @@ re-checks open items every night and moves resolved ones to the bottom.
 
 ## Open
 
-### H-001: (Optional) Allow Hugging Face in the cloud environment
-- **Why:** Most open speech and vision models are hosted on huggingface.co, which the default network allowlist blocks. The agent can work around this with models published on GitHub releases, but allowing Hugging Face gives it far more choice.
-- **Steps:** "ClipMaker nightly" is the name of the scheduled task, not of the environment. At claude.ai/code, open that scheduled task and note which environment it runs in (if none is named, it is your default environment, often called "Default"). Then open the environment selector, edit that environment, set **Network access** to **Custom**, check **Also include default list of common package managers**, and add:
-  ```
-  huggingface.co
-  *.huggingface.co
-  *.hf.co
-  ```
-- **Agent check:** `curl -sI https://huggingface.co` returns 200 or 3xx.
-
 ### H-002: Oracle Cloud free server for the live website (M7, D-013)
 - **Why:** the website must run on a server so visitors don't depend on their own computers. Oracle's "Always Free" tier gives one 2-core ARM server with 12 GB RAM and 200 GB disk at no cost; the agent can't sign up or deploy for you.
 - **When:** now. The deploy kit (2026-11-27, `deploy/oracle/`, tested in CI on ARM) already turns on the public-site guardrails (auto-delete after 24 h, private projects, 5 videos/day per visitor, upload/length limits, edit limit). A server that sits idle for about a week may be reclaimed by Oracle, so start ClipMaker on it right away (step 5).
@@ -45,7 +35,28 @@ re-checks open items every night and moves resolved ones to the bottom.
 - **Steps:** create a key at console.anthropic.com, then locally put `CLIPMAKER_LLM_SCORING=1` and `ANTHROPIC_API_KEY=...` in `.env`. For the nightly eval, add `ANTHROPIC_API_KEY` as an environment variable/secret of the cloud environment **and** allow `api.anthropic.com` in its network settings; tell the agent in `NEEDS_HUMAN.md` that it's there.
 - **Agent check:** `ANTHROPIC_API_KEY` is set in the environment.
 
-### H-006: (Optional) Let the nightly agent reach YouTube and Twitch
+### H-007: (When the server is up) Help ClipMaker past YouTube's "confirm you're not a bot" (D-019)
+- **Why:** YouTube often blocks downloads from cloud servers like the Oracle one. ClipMaker can use three helpers; the first is free and needs no account, the other two need you.
+- **Step 1 — nothing to do now:** the M7 deploy kit will run the free PO-token provider (Docker image `brainicism/bgutil-ytdlp-pot-provider`) next to ClipMaker and set `CLIPMAKER_YTDLP_POT_URL`. Try YouTube links on the live site first with only this.
+- **Step 2 — only if links still fail with the bot message:** create a **separate** Google account just for this (YouTube may flag or ban it — never use your main account). Sign in to YouTube with it in a private browser window, export cookies for youtube.com in Netscape format (e.g. with the open-source "Get cookies.txt LOCALLY" extension), then close that window without signing out. Copy the file to the server (e.g. `/data/secrets/youtube-cookies.txt`, readable only by ClipMaker), set `CLIPMAKER_YTDLP_COOKIES` to that path in the server's `.env`, and **never commit it to git**. Cookies expire after weeks or months; repeat when the bot message returns.
+- **Step 3 — last resort, costs money:** a residential proxy service; put its URL in `CLIPMAKER_YTDLP_PROXY`. Tell the agent here before buying anything.
+- **Check:** on the server, `clipmaker platform-check` should print no `problem:` lines.
+- **Agent check:** this section says which steps were done.
+
+## Resolved
+
+### H-001: (Optional) Allow Hugging Face in the cloud environment — resolved 2026-12-09
+- **Why:** Most open speech and vision models are hosted on huggingface.co, which the default network allowlist blocks. The agent can work around this with models published on GitHub releases, but allowing Hugging Face gives it far more choice.
+- **Steps:** "ClipMaker nightly" is the name of the scheduled task, not of the environment. At claude.ai/code, open that scheduled task and note which environment it runs in (if none is named, it is your default environment, often called "Default"). Then open the environment selector, edit that environment, set **Network access** to **Custom**, check **Also include default list of common package managers**, and add:
+  ```
+  huggingface.co
+  *.huggingface.co
+  *.hf.co
+  ```
+- **Agent check:** `curl -sI https://huggingface.co` returns 200 or 3xx.
+- **Resolved:** checked 2026-12-09: huggingface.co (site, API and `/resolve/` model files) returns 200. Using it is a new ROADMAP item (faster-whisper with real word timestamps, D-002).
+
+### H-006: (Optional) Let the nightly agent reach YouTube and Twitch — resolved 2026-12-09
 - **Why:** youtube.com and twitch.tv are blocked in the agent's cloud environment, so it can only test platform links against a fake local site. Opening them lets it check real links nightly.
 - **Steps:** same place as H-001 (the scheduled task's environment → Network access → Custom, keep the default package-manager list), add:
   ```
@@ -59,16 +70,7 @@ re-checks open items every night and moves resolved ones to the bottom.
   *.jtvnw.net
   ```
 - **Agent check:** `curl -sI https://www.youtube.com` returns 200 or 3xx.
-
-### H-007: (When the server is up) Help ClipMaker past YouTube's "confirm you're not a bot" (D-019)
-- **Why:** YouTube often blocks downloads from cloud servers like the Oracle one. ClipMaker can use three helpers; the first is free and needs no account, the other two need you.
-- **Step 1 — nothing to do now:** the M7 deploy kit will run the free PO-token provider (Docker image `brainicism/bgutil-ytdlp-pot-provider`) next to ClipMaker and set `CLIPMAKER_YTDLP_POT_URL`. Try YouTube links on the live site first with only this.
-- **Step 2 — only if links still fail with the bot message:** create a **separate** Google account just for this (YouTube may flag or ban it — never use your main account). Sign in to YouTube with it in a private browser window, export cookies for youtube.com in Netscape format (e.g. with the open-source "Get cookies.txt LOCALLY" extension), then close that window without signing out. Copy the file to the server (e.g. `/data/secrets/youtube-cookies.txt`, readable only by ClipMaker), set `CLIPMAKER_YTDLP_COOKIES` to that path in the server's `.env`, and **never commit it to git**. Cookies expire after weeks or months; repeat when the bot message returns.
-- **Step 3 — last resort, costs money:** a residential proxy service; put its URL in `CLIPMAKER_YTDLP_PROXY`. Tell the agent here before buying anything.
-- **Check:** on the server, `clipmaker platform-check` should print no `problem:` lines.
-- **Agent check:** this section says which steps were done.
-
-## Resolved
+- **Resolved:** checked 2026-12-09: youtube.com, i.ytimg.com and twitch.tv return 200. Testing real links is a new ROADMAP item (metadata only, no copyrighted downloads kept).
 
 ### H-008: Pick the website design (M6.5) — resolved 2026-12-03
 - **Owner's answer:** **Design 2, "Confetti"** (bright and playful, the 1-2-3 flow). Implement it in the real web app.

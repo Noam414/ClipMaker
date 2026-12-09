@@ -103,6 +103,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--max-clips", type=int, default=None,
                         help="most clips to make (default: by length, 5 up to 30 min, up to 15 for 4 h; "
                              "or CLIPMAKER_MAX_CLIPS)")
+    parser.add_argument("--thorough", action="store_true",
+                        help="transcribe all the speech of inputs over an hour (slower; default: a quick "
+                             "pre-scan keeps the best ~40%%; or CLIPMAKER_THOROUGH=1)")
     parser.add_argument("--keep-pauses", action="store_true", help="don't shorten long pauses")
     parser.add_argument("--caption-style", choices=["basic", "bold", "box", "pop"], default="bold",
                         help="caption look; all but 'basic' highlight the spoken word")
@@ -188,7 +191,8 @@ def _process(argv: list[str]) -> int:
                           caption_style=args.caption_style, keywords=not args.no_keywords,
                           emoji=args.emoji, hook_title=not args.no_title,
                           progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
-                          layout=args.layout, aspect=args.aspect, brand=brand, video_source=video_source)
+                          layout=args.layout, aspect=args.aspect, brand=brand, video_source=video_source,
+                          thorough=args.thorough)
     print(json.dumps({"clips": len(result["clips"]), "out": str(args.out)}))
     return 0
 

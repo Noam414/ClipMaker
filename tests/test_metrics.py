@@ -102,3 +102,14 @@ def test_speed_fixture_is_reported_but_kept_out_of_quality_averages(tmp_path):
     assert summary["seconds_per_input_minute"] == 6.0
     assert summary["time_to_all_clips_s"] == 40.0
     assert summary["extrapolated_60min_s"] == 190.0  # (40 - 10) * 6 + 10
+
+
+def test_clip_recall_counts_overlapping_clips():
+    from clipmaker.metrics import clip_recall
+
+    ref = [{"start": 0, "end": 30}, {"start": 100, "end": 140}, {"start": 300, "end": 330}]
+    found = [{"start": 5, "end": 32}, {"start": 130, "end": 170}]
+    assert clip_recall(ref, found) == 1 / 3  # 100-140 vs 130-170 overlaps only 10 s of 40
+    assert clip_recall(ref, ref) == 1.0
+    assert clip_recall([], found) is None
+    assert clip_recall(ref, []) == 0.0

@@ -281,3 +281,81 @@ def test_vad_blocks_in_parallel_match_one_thread(manifest):
     one = vad_chunks(audio, models.silero_vad(), workers=1)
     two = vad_chunks(audio, models.silero_vad(), workers=2)
     assert [(round(s, 3), len(x)) for s, x in one] == [(round(s, 3), len(x)) for s, x in two]
+
+
+def _loud_chunks(spans):
+    """(start, end, amplitude) -> chunks of constant-amplitude 'speech'."""
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE
+
+    return [(a, np.full(int(round((b - a) * SAMPLE_RATE)), amp, np.float32)) for a, b, amp in spans]
+
+
+def test_prescan_wanted_by_length_flag_and_env(monkeypatch):
+    from clipmaker.transcribe import prescan_wanted
+
+    monkeypatch.delenv("CLIPMAKER_THOROUGH", raising=False)
+    assert not prescan_wanted(59 * 60)
+    assert prescan_wanted(61 * 60)
+    assert not prescan_wanted(61 * 60, prescan=False)
+    assert prescan_wanted(60, prescan=True)
+    monkeypatch.setenv("CLIPMAKER_THOROUGH", "1")
+    assert not prescan_wanted(4 * 3600)
+
+
+def test_prescan_keeps_dense_loud_windows_and_about_the_target_share():
+    from clipmaker.transcribe import prescan
+
+    spans = []
+    for w in range(10):  # ten 120 s windows; windows 6-7 are dense and loud, the rest sparse/quiet
+        hot = w in (6, 7)
+        for k in range(6 if hot else 2):
+            a = w * 120 + k * 18
+            spans.append((a, a + 15, 0.5 if hot else 0.05))
+    chunks = _loud_chunks(spans)
+    kept, info = prescan(chunks, keep=0.4)
+    total = sum(len(s) for _, s in chunks)
+    share = sum(len(s) for _, s in kept) / total
+    assert 0.4 <= share <= 0.6
+    starts = {round(a) for a, _ in kept}
+    assert all(w * 120 + k * 18 in starts for w in (6, 7) for k in range(6))
+    assert kept == sorted(kept, key=lambda c: c[0])  # still in time order
+    assert info["windows"][0] == [720.0, 960.0]  # the two hot windows merged
+    assert info["total_speech_s"] == 15 * (2 * 6 + 8 * 2)
+
+
+def test_prescan_keep_everything_is_a_no_op():
+    from clipmaker.transcribe import prescan
+
+    chunks = _loud_chunks([(0, 10, 0.1), (200, 210, 0.2)])
+    kept, info = prescan(chunks, keep=1.0)
+    assert kept == chunks and info is None
+    assert prescan([], keep=0.4) == ([], None)
+
+
+def test_transcript_round_trips_prescan_info():
+    from clipmaker.transcribe import Transcript
+
+    t = Transcript("en", "m", [], prescan={"windows": [[0.0, 120.0]]})
+    d = t.to_dict()
+    assert d["prescan"] == {"windows": [[0.0, 120.0]]}
+    assert Transcript.from_dict(d).prescan == t.prescan
+    assert "prescan" not in Transcript("en", "m", []).to_dict()
+
+
+def test_prescan_forced_on_a_short_fixture_transcribes_less(manifest, monkeypatch):
+    """D-045: with the pre-scan forced on, only part of the speech is decoded."""
+    from clipmaker.transcribe import transcribe
+
+    from conftest import FIXTURES
+
+    gt = manifest["fixtures"].get("long_talk")
+    if gt is None:
+        pytest.skip("long_talk fixture missing")
+    monkeypatch.setenv("CLIPMAKER_TRANSCRIPT_CACHE_HOURS", "0")
+    tr = transcribe(FIXTURES / gt["file"], "en", prescan=True)
+    info = tr.prescan
+    assert info and 0.35 <= info["kept_speech_s"] / info["total_speech_s"] <= 0.6
+    spans = info["windows"]
+    assert tr.segments and all(any(a <= s.start and s.end <= b + 20 for a, b in spans) for s in tr.segments)

@@ -39,7 +39,7 @@ def test_transcribe_hits_cache_and_expires(monkeypatch, cache):
     calls = []
     monkeypatch.setattr(tr, "load_audio", lambda p: audio)
 
-    def fake(audio, language, model, whisper_model):
+    def fake(audio, language, model, whisper_model, scan=False):
         calls.append(language)
         words = [tr.Word(0.1, 0.4, "hello"), tr.Word(0.4, 0.9, "world")]
         return tr.Transcript(language="en", model="fake", segments=[tr.Segment(0.1, 0.9, "hello world", words)])

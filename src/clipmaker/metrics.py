@@ -342,3 +342,19 @@ def stray_speech(segments, speech_segments, tolerance: float = 0.5) -> dict:
                         for g in speech_segments)]
     return {"stray_speech_s": round(sum(s["end"] - s["start"] for s in stray), 2),
             "stray_lines": len(stray)}
+
+
+def clip_recall(reference: list[dict], found: list[dict], min_overlap: float = 0.5) -> float | None:
+    """Share of `reference` clips (dicts with start/end) matched by a `found` clip that covers
+    at least `min_overlap` of the shorter of the two (D-045: pre-scan vs a full transcription)."""
+    if not reference:
+        return None
+    hits = 0
+    for r in reference:
+        for f in found:
+            inter = min(r["end"], f["end"]) - max(r["start"], f["start"])
+            shorter = min(r["end"] - r["start"], f["end"] - f["start"])
+            if shorter > 0 and inter >= min_overlap * shorter:
+                hits += 1
+                break
+    return hits / len(reference)

@@ -82,6 +82,8 @@ class AnonPeak:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hours", type=float, default=2.0)
+    ap.add_argument("--prescan", choices=("auto", "on", "off"), default="auto",
+                    help="pre-scan (D-045): auto = on for inputs over an hour")
     ap.add_argument("--keep", type=Path, help="keep the generated audio at this path")
     args = ap.parse_args(argv)
     if not FIXTURE.is_file():
@@ -91,7 +93,7 @@ def main(argv=None) -> int:
 
     from clipmaker.highlights import rescore
     from clipmaker.segment import auto_max_clips, candidate_clips, select_clips, split_sentences
-    from clipmaker.transcribe import _transcribe_audio, load_audio
+    from clipmaker.transcribe import SAMPLE_RATE, _transcribe_audio, load_audio, prescan_wanted
 
     with tempfile.TemporaryDirectory() as tmp, AnonPeak() as anon:
         path = args.keep or Path(tmp) / "long.m4a"
@@ -106,7 +108,9 @@ def main(argv=None) -> int:
         anon_after_decode = anon.mb()
 
         t = time.perf_counter()
-        transcript = _transcribe_audio(audio, "en", None, os.environ.get("CLIPMAKER_WHISPER_MODEL", "base"))
+        force = {"on": True, "off": False}.get(args.prescan)
+        scan = prescan_wanted(len(audio) / SAMPLE_RATE, force)
+        transcript = _transcribe_audio(audio, "en", None, os.environ.get("CLIPMAKER_WHISPER_MODEL", "base"), scan)
         asr_s = time.perf_counter() - t
         del audio
 
@@ -124,7 +128,7 @@ def main(argv=None) -> int:
         "transcribe_s": round(asr_s, 1), "highlights_s": round(pick_s, 1),
         "audio_to_clip_list_s": round(decode_s + asr_s + pick_s, 1),
         "s_per_input_min": round((decode_s + asr_s + pick_s) / (seconds / 60), 2),
-        "sentences": len(sentences), "candidates": len(candidates),
+        "prescan": scan, "sentences": len(sentences), "candidates": len(candidates),
         "max_clips": n, "clips": len(clips),
         "peak_rss_mb_after_decode": rss_after_decode, "peak_rss_mb": peak_rss_mb(),
         "peak_anon_mb_after_decode": anon_after_decode, "peak_anon_mb": anon.mb(),

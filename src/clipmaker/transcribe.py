@@ -40,6 +40,7 @@ class Transcript:
     model: str
     segments: list[Segment]
     cached: bool = False  # read back from the transcript cache (D-035)
+    prescan: dict | None = None  # what the pre-scan kept, when it ran (D-045)
 
     @property
     def text(self) -> str:
@@ -54,13 +55,16 @@ class Transcript:
              "segments": [asdict(s) for s in self.segments]}
         if self.cached:
             d["cached"] = True
+        if self.prescan:
+            d["prescan"] = self.prescan
         return d
 
     @classmethod
     def from_dict(cls, d: dict, cached: bool = False) -> "Transcript":
         segs = [Segment(s["start"], s["end"], s["text"], [Word(**w) for w in s.get("words", [])])
                 for s in d.get("segments", [])]
-        return cls(language=d.get("language"), model=d.get("model", ""), segments=segs, cached=cached)
+        return cls(language=d.get("language"), model=d.get("model", ""), segments=segs, cached=cached,
+                   prescan=d.get("prescan"))
 
 
 def spread_words(text: str, start: float, end: float) -> list[Word]:
@@ -246,6 +250,82 @@ def drop_blips(chunks, max_s: float = BLIP_MAX_S, gap_s: float = BLIP_GAP_S):
     return [c for c, k in zip(chunks, keep) if k]
 
 
+PRESCAN_MIN_S = 3600.0   # inputs longer than this are pre-scanned unless "thorough" (D-045)
+PRESCAN_WINDOW_S = 120.0  # the timeline is ranked in windows of this size
+PRESCAN_KEEP = 0.4        # share of the speech that is fully transcribed
+
+
+def prescan_wanted(duration_s: float, prescan: bool | None = None) -> bool:
+    """`prescan` forces it on or off; otherwise it runs for inputs over an hour unless
+    `CLIPMAKER_THOROUGH=1` (owner 2026-12-03: fast by default, "thorough" as an option)."""
+    if prescan is not None:
+        return prescan
+    if os.environ.get("CLIPMAKER_THOROUGH", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return duration_s > PRESCAN_MIN_S
+
+
+def _rank(values: list[float]) -> list[float]:
+    """Percentile rank 0..1 of each value (ties share the lower rank)."""
+    if len(values) < 2:
+        return [1.0] * len(values)
+    order = sorted(values)
+    return [order.index(v) / (len(values) - 1) for v in values]
+
+
+def prescan(chunks, keep: float = PRESCAN_KEEP, window_s: float = PRESCAN_WINDOW_S):
+    """Pick the speech worth transcribing in a long input (D-045). The timeline is cut into
+    windows ranked by speech density and loudness (louder than the rest of the file = more
+    excited), each smoothed with its neighbours so hot stretches stay together; the best
+    windows are kept until they hold `keep` of all speech. Returns (kept chunks, info)."""
+    import numpy as np
+
+    if not chunks or keep >= 1.0:
+        return list(chunks), None
+    spans = []
+    for start, samples in chunks:
+        dur = len(samples) / SAMPLE_RATE
+        rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64)))) if len(samples) else 0.0
+        spans.append((start, dur, 20 * np.log10(max(rms, 1e-9))))
+    n = int((spans[-1][0] + spans[-1][1]) // window_s) + 1
+    speech = [0.0] * n
+    loud = [[] for _ in range(n)]
+    owner = []
+    for start, dur, db in spans:
+        w = min(int((start + dur / 2) // window_s), n - 1)  # a chunk belongs to its midpoint's window
+        owner.append(w)
+        speech[w] += dur
+        loud[w].append((db, dur))
+    mean_db = [sum(d * t for d, t in lw) / sum(t for _, t in lw) if lw else -200.0 for lw in loud]
+    raw = [0.6 * d + 0.4 * l for d, l in zip(_rank(speech), _rank(mean_db))]
+    score = [raw[i] + 0.25 * ((raw[i - 1] if i else 0.0) + (raw[i + 1] if i + 1 < n else 0.0))
+             for i in range(n)]
+    total = sum(speech)
+    chosen: set[int] = set()
+    kept_s = 0.0
+    for i in sorted(range(n), key=lambda i: -score[i]):
+        if kept_s >= keep * total:
+            break
+        if speech[i] > 0:
+            chosen.add(i)
+            kept_s += speech[i]
+    kept = [c for c, w in zip(chunks, owner) if w in chosen]
+    windows = [[round(i * window_s, 1), round((i + 1) * window_s, 1)] for i in sorted(chosen)]
+    info = {"window_s": window_s, "kept_speech_s": round(kept_s, 1), "total_speech_s": round(total, 1),
+            "windows": _merge_windows(windows)}
+    return kept, info
+
+
+def _merge_windows(windows: list[list[float]]) -> list[list[float]]:
+    merged: list[list[float]] = []
+    for a, b in windows:
+        if merged and merged[-1][1] >= a:
+            merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    return merged
+
+
 ENGLISH_ENGINES =("moonshine-base", "moonshine-tiny", "whisper")
 LID_SECONDS = 30.0  # speech used to detect the language when none is given
 
@@ -332,31 +412,40 @@ def choose_engine(language: str | None, whisper_model: str) -> str:
     return f"whisper-{whisper_model}"
 
 
-def transcribe(path: str | Path, language: str | None = None, model: str | None = None) -> Transcript:
+def transcribe(path: str | Path, language: str | None = None, model: str | None = None,
+               prescan: bool | None = None) -> Transcript:
     """`model` forces a Whisper size for every language (as before D-016); otherwise English
     uses `CLIPMAKER_EN_ENGINE` and other languages Whisper `CLIPMAKER_WHISPER_MODEL`.
-    Without `language`, the language is identified from the first 30 s of speech."""
+    Without `language`, the language is identified from the first 30 s of speech.
+    `prescan` (None = automatic, see `prescan_wanted`) transcribes only the best ~40 % of a
+    long input's speech (D-045)."""
     from clipmaker import transcript_cache
 
     whisper_model = model or os.environ.get("CLIPMAKER_WHISPER_MODEL", "base")
     audio = load_audio(path)
+    scan = prescan_wanted(len(audio) / SAMPLE_RATE, prescan)
     key = transcript_cache.cache_key(audio, {"language": language, "model": model,
                                              "whisper": whisper_model,
-                                             "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", "")})
+                                             "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", ""),
+                                             **({"prescan": True} if scan else {})})
     hit = transcript_cache.load(key)
     if hit is not None:
         return Transcript.from_dict(hit, cached=True)
-    result = _transcribe_audio(audio, language, model, whisper_model)
+    result = _transcribe_audio(audio, language, model, whisper_model, scan)
     transcript_cache.save(key, {k: v for k, v in result.to_dict().items() if k != "text"})
     return result
 
 
-def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str) -> Transcript:
+def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str,
+                      scan: bool = False) -> Transcript:
     from clipmaker import models
 
     chunks = drop_blips(vad_chunks(audio, models.silero_vad()))
     if language is None and chunks:
         language = detect_language(speech_sample(chunks), whisper_model) or None
+    scan_info = None
+    if scan:
+        chunks, scan_info = prescan(chunks)
     engine = f"whisper-{whisper_model}" if model else choose_engine(language, whisper_model)
     # Chunks are decoded by several single-threaded recognizers in parallel (D-021): the
     # models' graphs don't scale well across threads, separate recognizers do.
@@ -386,4 +475,4 @@ def _transcribe_audio(audio, language: str | None, model: str | None, whisper_mo
             continue
         end = start + len(samples) / SAMPLE_RATE
         segments.append(Segment(round(start, 3), round(end, 3), text, spread_words(text, start, end)))
-    return Transcript(language=language, model=label, segments=segments)
+    return Transcript(language=language, model=label, segments=segments, prescan=scan_info)
