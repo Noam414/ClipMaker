@@ -140,21 +140,8 @@ def run_edit_job(engine: Engine, data_dir: Path, job_id: int) -> str:
         clip.title, clip.file, clip.data = new.get("title") or "", f"clips/{new['file']}", new
         job = s.get(Job, job_id)
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, utcnow()
-        scan = prescan_summary(result)
-        if scan:  # shown on the results page; written after the run, so never a pipeline input
-            job.options = {**(job.options or {}), "prescan": scan}
         s.commit()
     return "done"
-
-
-def prescan_summary(result: dict) -> dict | None:
-    """The quick scan of a long input (D-045) in a few numbers for the results page:
-    the share of the speech that was transcribed, or None when everything was."""
-    scan = ((result or {}).get("transcript") or {}).get("prescan")
-    if not scan or not scan.get("total_speech_s"):
-        return None
-    return {"percent": round(100 * scan["kept_speech_s"] / scan["total_speech_s"]),
-            "windows": len(scan.get("windows", []))}
 
 
 def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
