@@ -94,6 +94,24 @@ def _prescan_metrics(gt: dict, full: dict) -> dict:
             "full_transcribe_s": full.get("timings", {}).get("transcribe_seconds")}
 
 
+def _prescan_ranking_metrics(name: str, gt: dict) -> dict:
+    """D-045 part 4b: VAD + the pre-scan's window ranking on a fixture with labelled hot /
+    lecture / chat stretches (no transcription, so it's cheap)."""
+    from clipmaker import models
+    from clipmaker.metrics import prescan_stretch_metrics
+    from clipmaker.transcribe import SAMPLE_RATE, drop_blips, load_audio, prescan, vad_chunks
+
+    t0 = time.perf_counter()
+    chunks = drop_blips(vad_chunks(load_audio(FIXTURES / gt["file"]), models.silero_vad()))
+    kept, info = prescan(chunks)
+    spans = lambda cs: [(s, s + len(x) / SAMPLE_RATE) for s, x in cs]  # noqa: E731
+    m = prescan_stretch_metrics(spans(kept), spans(chunks), gt["stretches"])
+    m.update({"kept_speech_share": round(info["kept_speech_s"] / info["total_speech_s"], 3),
+              "seconds": round(time.perf_counter() - t0, 2)})
+    print(f"{name} (prescan ranking): {json.dumps(m)}", flush=True)
+    return m
+
+
 def _audio_metrics(name: str, gt: dict) -> dict:
     """Audio-only fixtures (a recorded stream with long non-speech stretches, D-043): WER,
     transcript lines outside the real speech, and transcription seconds per input minute."""
@@ -165,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.only and name not in args.only:
             continue
         try:
-            audio[name] = _audio_metrics(name, gt)
+            audio[name] = (_prescan_ranking_metrics if gt.get("prescan_only") else _audio_metrics)(name, gt)
         except Exception as exc:
             audio[name] = {"error": f"{type(exc).__name__}: {exc}"}
             print(f"{name} (audio): {audio[name]['error']}", flush=True)
@@ -182,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         live = audio["live_stream"]
         summary.update({"live_wer": live["wer"], "live_stray_speech_s": live["stray_speech_s"],
                         "live_stray_lines": live["stray_lines"]})
+    if "hot_cold" in audio and "error" not in audio["hot_cold"]:
+        summary.update({k: audio["hot_cold"][k] for k in ("prescan_hot_recall", "prescan_hot_precision")})
     summary["errors"] = summary.get("errors", 0) + sum(1 for r in audio.values() if "error" in r)
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),

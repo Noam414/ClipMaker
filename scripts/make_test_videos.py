@@ -413,6 +413,80 @@ def live_stream(out_dir: Path, tmp: Path) -> dict:
                      "isolated one-word shouts listed in 'blips'."}
 
 
+# Pre-scan eval (D-045 part 4b): ~20 min of audio in 2-min stretches. "hot" stretches are
+# dense, loud, fast and high-pitched (an excited streamer); "lecture" stretches are just as
+# dense but quiet and flat (a trap for a density-only ranking); "chat" stretches are sparse
+# and soft. Hot speech is ~40 % of all speech, so a perfect pre-scan keeps all of it.
+HOT_COLD_PLAN = ["chat", "chat", "hot", "hot", "lecture", "lecture", "chat", "hot", "chat", "chat"]
+HOT_COLD_LINES = [
+    "No way, did you see that jump? That was insane!",
+    "Here is the secret nobody tells you about this boss.",
+    "We are going to win this, I can feel it right now!",
+    "Three hits left, come on, come on, stay alive!",
+    "Okay chat, this is the moment, watch the left side.",
+    "Today we look at how the map changed in the last patch.",
+    "The first thing to know is where the supplies spawn.",
+    "Let me grab a drink, I will be right back in a second.",
+    "Thanks for the follow, welcome to the stream everyone.",
+    "Hmm, I am not sure which way to go from here.",
+]
+HOT_COLD_STYLE = {  # espeak speed, pitch, gain, pause after each line (s)
+    "hot": (195, 75, 1.0, 0.35),
+    "lecture": (165, 35, 0.3, 0.35),
+    "chat": (150, 50, 0.3, 9.0),
+}
+HOT_COLD_STRETCH_S = 120.0
+
+
+def hot_cold(out_dir: Path, tmp: Path) -> dict:
+    """~20 min of audio in 2-min stretches of excited, lecture-like and sparse talk.
+    Written as `hot_cold.m4a`; returns its manifest entry (stretches with their kind and speech)."""
+    import numpy as np
+
+    sr = 22050
+    rng = np.random.default_rng(11)
+    voices: dict[tuple[str, int], np.ndarray] = {}
+    for kind, (speed, pitch, gain, _) in HOT_COLD_STYLE.items():
+        for i, text in enumerate(HOT_COLD_LINES):
+            part = tmp / f"hotcold_{kind}_{i}.wav"
+            run(["espeak-ng", "-v", "en-us", "-s", str(speed), "-p", str(pitch), "-w", str(part), text])
+            with wave.open(str(part)) as w:
+                assert w.getframerate() == sr, w.getframerate()
+                x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+            voices[(kind, i)] = x * gain
+    n = int(HOT_COLD_STRETCH_S * sr)
+    pieces, stretches = [], []
+    for k, kind in enumerate(HOT_COLD_PLAN):
+        y = (rng.standard_normal(n) * 0.0015).astype(np.float32)  # room tone, ~-57 dBFS
+        pause = HOT_COLD_STYLE[kind][3]
+        a, speech_s, order = int(1.0 * sr), 0.0, rng.permutation(len(HOT_COLD_LINES)).tolist()
+        while True:
+            x = voices[(kind, order[0])]
+            order = order[1:] + order[:1]
+            if a + len(x) > n - sr:
+                break
+            y[a:a + len(x)] += x
+            speech_s += len(x) / sr
+            a += len(x) + int(pause * sr)
+        pieces.append(y)
+        stretches.append({"start": k * HOT_COLD_STRETCH_S, "end": (k + 1) * HOT_COLD_STRETCH_S,
+                          "kind": kind, "speech_s": round(speech_s, 1)})
+    audio = np.concatenate(pieces)
+    wav_path = tmp / "hot_cold.wav"
+    with wave.open(str(wav_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    run(["ffmpeg", "-v", "error", "-y", "-i", str(wav_path), "-c:a", "aac", "-b:a", "48k",
+         str(out_dir / "hot_cold.m4a")])
+    return {"file": "hot_cold.m4a", "language": "en", "duration": round(len(audio) / sr, 3),
+            "stretches": stretches, "prescan_only": True,
+            "notes": "Pre-scan ranking eval (no transcription): with the pre-scan forced on, the kept "
+                     "speech should come from the 'hot' stretches, not the equally dense but quiet "
+                     "'lecture' ones or the sparse 'chat' ones."}
+
+
 def probe_duration(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
@@ -535,6 +609,8 @@ def main() -> None:
 
         # 7. Audio only: a recorded game stream with long non-speech stretches (transcription eval).
         manifest["audio_fixtures"] = {"live_stream": live_stream(out, tmp)}
+        # 8. Audio only: ~20 min of hot / lecture / chat stretches (pre-scan ranking eval, D-045).
+        manifest["audio_fixtures"]["hot_cold"] = hot_cold(out, tmp)
 
     for name, fx in manifest["fixtures"].items():
         fx["probed_duration"] = probe_duration(out / fx["file"])

@@ -32,9 +32,10 @@ CHUNK = 1024 * 1024
 
 
 def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False,
-                    aspect: str = "9:16") -> dict:
+                    aspect: str = "9:16", thorough: bool = False) -> dict:
     """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033,
-    aspect ratio D-034); defaults add nothing, so the job runs with the pipeline's own defaults."""
+    aspect ratio D-034, "thorough" = no pre-scan for long inputs D-045); defaults add nothing,
+    so the job runs with the pipeline's own defaults."""
     from clipmaker.captions import STYLES
     from clipmaker.pipeline import LAYOUTS
     from clipmaker.render import ASPECTS
@@ -52,6 +53,8 @@ def _render_options(layout: str = "single", caption_style: str = "bold", emoji: 
         raise HTTPException(400, f"aspect must be one of {list(ASPECTS)}")
     if aspect != "9:16":
         opts["aspect"] = aspect
+    if thorough:
+        opts["thorough"] = True
     return opts
 
 def _safe_name(name: str) -> str:
@@ -206,8 +209,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     @app.post("/api/projects", status_code=201)
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
                caption_style: str = Form("bold"), emoji: bool = Form(False),
-               aspect: str = Form("9:16"), brand: bool = Form(False)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect)
+               aspect: str = Form("9:16"), brand: bool = Form(False),
+               thorough: bool = Form(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough)
         kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
@@ -241,8 +245,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
-                    emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect)
+                    emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
+                    thorough: bool = Body(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough)
         kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of

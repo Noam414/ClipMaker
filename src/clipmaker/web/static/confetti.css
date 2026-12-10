@@ -139,6 +139,7 @@ main.project { max-width: 1180px; margin: 0 auto; padding: 16px 24px; }
 .phead p { margin: 4px 0 0; color: var(--muted); }
 .phead .err { margin-top: 6px; }
 .clock { display: inline-block; background: #ffd2c8; border: 2px solid var(--ink); border-radius: 99px; padding: 1px 10px; font-size: 13px; color: var(--ink); }
+.scan { display: inline-block; background: #fff1b8; border: 2px solid var(--ink); border-radius: 99px; padding: 1px 10px; font-size: 13px; color: var(--ink); margin: 4px 0; }
 .empty { margin-top: 28px; font-size: 18px; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 30px 22px; margin-top: 30px; align-items: start; }
 .clip { background: var(--card); border: 2.5px solid var(--ink); border-radius: var(--r); box-shadow: var(--shadow); padding: 10px; position: relative;

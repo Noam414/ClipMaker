@@ -358,3 +358,26 @@ def clip_recall(reference: list[dict], found: list[dict], min_overlap: float = 0
                 hits += 1
                 break
     return hits / len(reference)
+
+
+def _seconds_by_kind(spans: list[tuple[float, float]], stretches: list[dict]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for start, end in spans:  # each span is credited to the stretch holding its midpoint
+        mid = (start + end) / 2
+        kind = next((s["kind"] for s in stretches if s["start"] <= mid < s["end"]), "other")
+        out[kind] = out.get(kind, 0.0) + (end - start)
+    return out
+
+
+def prescan_stretch_metrics(kept: list[tuple[float, float]], found: list[tuple[float, float]],
+                            stretches: list[dict], hot: str = "hot") -> dict:
+    """Pre-scan ranking against labelled stretches (D-045 part 4b). `found` are the (start, end)
+    of all speech chunks VAD found, `kept` those the pre-scan kept. Returns the share of the hot
+    stretches' speech that was kept (recall), the share of the kept speech that came from hot
+    stretches (precision) and the kept seconds per kind."""
+    per_kind = _seconds_by_kind(kept, stretches)
+    hot_total = _seconds_by_kind(found, stretches).get(hot, 0.0)
+    kept_total = sum(per_kind.values())
+    return {"prescan_hot_recall": round(min(per_kind.get(hot, 0.0) / hot_total, 1.0), 3) if hot_total else None,
+            "prescan_hot_precision": round(per_kind.get(hot, 0.0) / kept_total, 3) if kept_total else None,
+            "kept_s_by_kind": {k: round(v, 1) for k, v in sorted(per_kind.items())}}

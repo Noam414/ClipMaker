@@ -23,6 +23,7 @@
       <h1>{% if clips %}🎉 {{ n }} clip{{ "" if n == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
       <p>{% if clips %}Sorted best first. {{ {"9:16": "Tall 9:16", "1:1": "Square 1:1", "16:9": "Wide 16:9"}.get(opts.get("aspect", "9:16"), opts.get("aspect")) }},
          {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
+        {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
         {% if keep_hours %}<span class="clock" id="expiry">⏰ deleted {{ keep_hours|int }} h after upload{% if delete_in %} (in about {{ delete_in }}){% endif %}. Download the clips you want to keep.</span>{% endif %}</p>
       {% elif job and job.status == "failed" %}
       <h1 dir="auto">{{ project.name }}</h1>
