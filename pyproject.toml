@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
+refine = ["faster-whisper>=1.1"]  # optional clip refine pass, CLIPMAKER_REFINE=small.en (D-049)
 e2e = ["playwright>=1.44"]  # then: python -m playwright install chromium
 
 [project.scripts]

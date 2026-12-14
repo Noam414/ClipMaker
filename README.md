@@ -76,7 +76,8 @@ YouTube and Twitch links work too, for videos you own or have the rights to use:
 `clipmaker "https://www.youtube.com/watch?v=…" --rights --out clips`. Only the audio is downloaded first; after the
 clips are chosen, only each clip's part of the video (±2 s) is downloaded. `clipmaker platform-check` shows the
 optional anti-bot settings (PO-token provider, cookies, proxy) from `.env.example`; `clipmaker platform-check --probe <link>`
-tests one real link without downloading anything and says whether the server hits YouTube's bot check. `CLIPMAKER_ASR_WORKERS`
+tests one real link without downloading anything and says whether the server hits YouTube's bot check. `CLIPMAKER_REFINE=small.en` (after `pip install ".[refine]"`)
+re-transcribes only the chosen clips with a stronger model for more accurate captions (slower, D-049). `CLIPMAKER_ASR_WORKERS`
 sets how many speech recognizers run in parallel (default: one per CPU core).
 
 **Web app:** `clipmaker serve`, then open http://127.0.0.1:8000, drop a video on the page (or paste a

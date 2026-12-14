@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-049: Optional refine pass: re-transcribe only the chosen clips with faster-whisper (2026-12-14)
+- Decision: `CLIPMAKER_REFINE=<faster-whisper model>` (e.g. `small.en`; off by default) adds a stage after clip selection (`refine.py`): each chosen clip's audio (±0.3 s) is transcribed again with faster-whisper (int8, greedy, word timestamps) and those words replace the transcript's words inside the clip, so captions, `clips.json`, the clip text and later caption edits all use the better text and the real word times. The transcript records the refined ranges (`refined`), `clips.json` has `refine` and `timings.refine_seconds`. faster-whisper is an optional extra (`pip install ".[refine]"`, MIT); without it the pass logs a warning and is skipped. Cost is bounded by the clips (max_clips × ≤ 60 s), not by the input length.
+- Measured (render off, 4-core x86 VM, clip text vs ground truth): `long_talk` 5 clips — clip WER **0.130 → 0.013**, +16.6 s; `podcast_landscape` 2 clips — 0.017 → 0.017, +6.5 s; `two_speakers` 1 clip — 0.029 → 0.044 (one espeak word misheard), +3.8 s.
+- Why opt-in: on the 2-core ARM server the pass may cost ~40–60 s per job (not measured yet), which eats into the 5-minute target (M5.5); the owner chooses whether accuracy is worth it. A clip's new words must overlap it by 0.05 s (sentence starts are VAD times, so a first word can begin just before the clip).
+- How to reverse: unset `CLIPMAKER_REFINE`; remove the `refine_model()` block in `pipeline.py`.
+
 ## D-048: Nightly real-link probe, metadata only (2026-12-14)
 - Decision: `clipmaker platform-check --probe <url>` (`platforms.probe`) runs yt-dlp with the configured anti-bot settings and `--skip-download`, prints duration / live status / extractor, and classifies a failure as `bot_check`, `rate_limited` or `error` (exit 1). Nothing is downloaded or kept; a cookies file is used through a temporary copy. The nightly agent runs it on one public Creative Commons link (Blender's "Big Buck Bunny", CC-BY) and logs the status.
 - First result (2026-12-14, agent VM, no PO-token server, no cookies, Node not set as the JS runtime): **`bot_check`** — YouTube answered 429 and then "Sign in to confirm you're not a bot" for metadata alone, also with `--js-runtimes node`. So a datacenter IP needs the H-007 helpers; the PO-token server could not be tried in the agent VM tonight (cloning and building it was not allowed by the session's permissions), it stays the deploy kit's step 1.

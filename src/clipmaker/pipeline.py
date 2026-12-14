@@ -104,6 +104,14 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                 "duration": round(c.duration, 3), "text": c.text, "score": c.score,
                 "score_parts": parts[id(c)],
             })
+        from clipmaker.refine import refine_model, refine_clips
+
+        if refine_model() and result["clips"]:
+            # D-049: the chosen clips only, re-transcribed with a stronger model (opt-in)
+            report("refine", 0.51)
+            t_refine = time.perf_counter()
+            result["refine"] = refine_clips(input_path, result["transcript"], result["clips"])
+            result["timings"]["refine_seconds"] = round(time.perf_counter() - t_refine, 3)
     if info.has_video and not video_source:
         # D-013 order: clips are chosen from the audio/transcript alone, so scene detection
         # only decodes the chosen ranges (+ padding). Without clips (no speech) the whole
