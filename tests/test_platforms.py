@@ -273,3 +273,30 @@ def test_upcoming_stream_message_and_no_retry(stderr):
 
     assert friendly_error(stderr) == LIVE_UPCOMING_MESSAGE
     assert not is_transient(stderr + " HTTP Error 503")
+
+
+def test_probe_reads_metadata_without_downloading(fake_site):
+    from clipmaker.platforms import probe
+    _FakeSite.seen.clear()
+    report = probe(f"{fake_site}/talk.m4a", _local_config())
+    assert report["status"] == "ok" and report["seconds"] is not None
+    assert report["extractor_key"] == "Generic"  # the generic extractor reports no duration
+    assert len(_FakeSite.seen) == 1  # one metadata request, nothing downloaded
+
+
+@pytest.mark.parametrize("stderr,status", [
+    ("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies", "bot_check"),
+    ("ERROR: HTTP Error 429: Too Many Requests", "rate_limited"),
+    ("ERROR: Sign in to confirm your age", "error"),
+])
+def test_probe_classifies_failures(monkeypatch, stderr, status):
+    from clipmaker import platforms
+    monkeypatch.setattr(platforms.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, "", stderr))
+    report = platforms.probe("https://www.youtube.com/watch?v=x", YtdlpConfig())
+    assert report["status"] == status and report["message"]
+
+
+def test_platform_check_probe_cli_usage(capsys):
+    from clipmaker.cli import main
+    assert main(["platform-check", "--probe"]) == 2

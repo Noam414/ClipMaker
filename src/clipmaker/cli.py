@@ -3,6 +3,7 @@
     clipmaker serve [--host H] [--port P]   run the web app
     clipmaker probe <file>                  print media info as JSON
     clipmaker platform-check                show the YouTube/Twitch (yt-dlp) anti-bot setup
+    clipmaker platform-check --probe <url>  metadata-only test of one real link (bot check?)
     clipmaker backup [--out D] [--keep N]   gzipped copy of the SQLite database (safe while running)
     clipmaker <input.mp4> --out <dir>       make clips (pipeline; grows through M1)
 """
@@ -35,8 +36,15 @@ def _serve(argv: list[str]) -> int:
 
 
 def _platform_check(argv: list[str]) -> int:
-    from clipmaker.platforms import diagnose
+    from clipmaker.platforms import diagnose, probe
 
+    if argv[:1] == ["--probe"]:
+        if len(argv) != 2:
+            print("usage: clipmaker platform-check --probe <public video link>", file=sys.stderr)
+            return 2
+        result = probe(argv[1])  # metadata only, nothing is downloaded
+        print(json.dumps(result, indent=2))
+        return 0 if result["status"] == "ok" else 1
     report = diagnose()
     print(json.dumps(report, indent=2))
     problems = []

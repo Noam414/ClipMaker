@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-048: Nightly real-link probe, metadata only (2026-12-14)
+- Decision: `clipmaker platform-check --probe <url>` (`platforms.probe`) runs yt-dlp with the configured anti-bot settings and `--skip-download`, prints duration / live status / extractor, and classifies a failure as `bot_check`, `rate_limited` or `error` (exit 1). Nothing is downloaded or kept; a cookies file is used through a temporary copy. The nightly agent runs it on one public Creative Commons link (Blender's "Big Buck Bunny", CC-BY) and logs the status.
+- First result (2026-12-14, agent VM, no PO-token server, no cookies, Node not set as the JS runtime): **`bot_check`** — YouTube answered 429 and then "Sign in to confirm you're not a bot" for metadata alone, also with `--js-runtimes node`. So a datacenter IP needs the H-007 helpers; the PO-token server could not be tried in the agent VM tonight (cloning and building it was not allowed by the session's permissions), it stays the deploy kit's step 1.
+- Alternatives considered: downloading a short audio section too (the roadmap item's wording) — pointless while metadata already fails, and it would mean fetching media; adding the probe to the eval (network-dependent, would make CI flaky).
+- How to reverse: drop `probe()` and the `--probe` branch in `cli._platform_check`.
+
 ## D-047: Keep sherpa-onnx Moonshine for transcription; faster-whisper benchmarked, not adopted (2026-12-14)
 - Decision: English stays on Moonshine base (sherpa-onnx, D-016) and other languages on Whisper base (D-002). faster-whisper / CTranslate2 (MIT; Whisper weights MIT, from Hugging Face `Systran/faster-whisper-*`) is **not** added as a dependency. The comparison is kept as `scripts/bench_asr.py` (same VAD chunks for every engine; WER, decode time, and a word-timing error: two neighbouring chunks are decoded as one stretch and the start given to the second chunk's first word is compared with its real VAD start).
 - Measured (first 80 VAD chunks of `long_talk`, 282 s of speech, 4-core x86 VM, int8, greedy, 4 parallel decoders as in D-021): Moonshine base 3.2 s / WER 0.094 / word-time error median 0.34 s, p90 0.82 s (proportional spread); faster-whisper tiny.en (1 decoder) 25 s / 0.135 / 0.18 s; base.en 22 s / 0.096 / 0.16 s, p90 0.42 s; small.en 63 s / **0.038** / **0.04 s, p90 0.15 s**. Word timestamps cost faster-whisper almost nothing (+3 % on small.en).

@@ -343,3 +343,43 @@ def diagnose(config: YtdlpConfig | None = None) -> dict:
     if config.cookies_file:
         report["cookies"] = config.cookies_file.is_file()
     return report
+
+
+def probe(url: str, config: YtdlpConfig | None = None, timeout: float = 120) -> dict:
+    """Metadata-only check of one real platform link (`clipmaker platform-check --probe`):
+    no media is downloaded. `status` is "ok", "bot_check", "rate_limited" or "error"; the
+    nightly agent runs it on a public link to see whether its IP hits YouTube's bot check."""
+    import json
+    import tempfile
+    import time
+
+    config = config or YtdlpConfig.from_env()
+    report: dict = {"url": url, "status": "error", "seconds": None}
+    with tempfile.TemporaryDirectory(prefix="clipmaker-probe-") as tmp:
+        cookies_copy = None
+        if config.cookies_file and config.cookies_file.is_file():
+            cookies_copy = Path(tmp) / "cookies.txt"  # yt-dlp may rewrite it; keep the owner's
+            shutil.copyfile(config.cookies_file, cookies_copy)
+        cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy), "--skip-download",
+               "--print", "%(.{duration,live_status,extractor_key,format_id})j", "--", url]
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            report.update(status="error", message="timed out")
+            return report
+        report["seconds"] = round(time.monotonic() - t0, 1)
+    text = (proc.stderr or "").lower()
+    if proc.returncode == 0:
+        try:
+            report.update(json.loads(proc.stdout.strip().splitlines()[-1]))
+            report["status"] = "ok"
+        except (ValueError, IndexError):
+            report["message"] = "yt-dlp printed no metadata"
+        return report
+    if "not a bot" in text or "not a bot" in text.replace("’", "'"):
+        report["status"] = "bot_check"
+    elif "429" in text or "too many requests" in text:
+        report["status"] = "rate_limited"
+    report["message"] = friendly_error(proc.stderr)
+    return report
