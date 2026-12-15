@@ -118,7 +118,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] Aspect ratio options (9:16, 1:1, 16:9): `--aspect`, web "Aspect ratio" select, captions scaled to the frame, eval `aspect_valid_rate`/`aspect_face_inside_rate` (D-034)
 - [x] Brand kit: font file, accent/text colours, logo watermark in a chosen corner; CLI `--brand`/`--logo`/`--brand-colour`/`--font-file`, web "Brand kit" panel saved per visitor and copied into each project (D-036)
 - [x] Performance: caching transcripts (audio hash + settings, `CLIPMAKER_TRANSCRIPT_CACHE_HOURS`, expires with the projects on the server; D-035) (parallel rendering moved to M5.5)
-- [ ] Docs for self-hosting (the image itself is in M7)
+- [x] Docs for self-hosting (`docs/SELF_HOSTING.md`; the image itself is in M7)
 - [ ] Basic auth and multiple users
 
 ## M6.5: Website redesign — 5 designs for the owner to choose (owner request 2026-11-30)
