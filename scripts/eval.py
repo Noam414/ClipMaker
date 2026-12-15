@@ -70,6 +70,7 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
 
 
 PRESCAN_FIXTURE = "long_talk"
+REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
 
 
 def _prescan_metrics(gt: dict, full: dict) -> dict:
@@ -92,6 +93,23 @@ def _prescan_metrics(gt: dict, full: dict) -> dict:
             "prescan_kept_speech_share": round(info.get("kept_speech_s", 0) / max(info.get("total_speech_s", 0), 1e-9), 3),
             "prescan_transcribe_s": round(elapsed, 2),
             "full_transcribe_s": full.get("timings", {}).get("transcribe_seconds")}
+
+
+def _refine_metrics(gt: dict, full: dict) -> dict:
+    """D-049/D-050: the refine pass on one fixture's chosen clips (no render), so the eval shows
+    what "Accurate captions" buys: clip caption WER before/after and its cost in seconds."""
+    import copy
+
+    from clipmaker.metrics import clip_caption_wer
+    from clipmaker.refine import DEFAULT_MODEL, available, refine_clips
+
+    if not available():
+        return {"refine_skipped": "faster-whisper not installed"}
+    transcript, clips = copy.deepcopy(full["transcript"]), copy.deepcopy(full["clips"])
+    t0 = time.perf_counter()
+    refine_clips(FIXTURES / gt["file"], transcript, clips, model=DEFAULT_MODEL)
+    return {"refined_clip_caption_wer": clip_caption_wer(clips, gt["speech_segments"]),
+            "refine_s": round(time.perf_counter() - t0, 2)}
 
 
 def _prescan_ranking_metrics(name: str, gt: dict) -> dict:
@@ -196,6 +214,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{PRESCAN_FIXTURE} (prescan): {json.dumps(scan)}", flush=True)
         except Exception as exc:
             per_fixture[PRESCAN_FIXTURE]["error"] = f"prescan: {type(exc).__name__}: {exc}"
+    if REFINE_FIXTURE in results and not (args.only and REFINE_FIXTURE not in args.only):
+        try:
+            ref = _refine_metrics(manifest["fixtures"][REFINE_FIXTURE], results[REFINE_FIXTURE])
+            per_fixture[REFINE_FIXTURE]["metrics"].update(ref)
+            if "refined_clip_caption_wer" in ref:
+                summary["refine_clip_caption_wer_before"] = per_fixture[REFINE_FIXTURE]["metrics"]["clip_caption_wer"]
+                summary["refine_clip_caption_wer_after"] = ref["refined_clip_caption_wer"]
+                summary["refine_s"] = ref["refine_s"]
+            print(f"{REFINE_FIXTURE} (refine): {json.dumps(ref)}", flush=True)
+        except Exception as exc:
+            per_fixture[REFINE_FIXTURE]["error"] = f"refine: {type(exc).__name__}: {exc}"
     if "live_stream" in audio and "error" not in audio["live_stream"]:
         live = audio["live_stream"]
         summary.update({"live_wer": live["wer"], "live_stray_speech_s": live["stray_speech_s"],

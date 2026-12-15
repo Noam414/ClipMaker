@@ -34,7 +34,7 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
                  layout: str = "single", aspect: str = "9:16", brand: dict | None = None,
-                 thorough: bool = False,
+                 thorough: bool = False, refine: str | bool | None = None,
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
@@ -106,11 +106,12 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
             })
         from clipmaker.refine import refine_model, refine_clips
 
-        if refine_model() and result["clips"]:
+        if refine_model(refine) and result["clips"]:
             # D-049: the chosen clips only, re-transcribed with a stronger model (opt-in)
             report("refine", 0.51)
             t_refine = time.perf_counter()
-            result["refine"] = refine_clips(input_path, result["transcript"], result["clips"])
+            result["refine"] = refine_clips(input_path, result["transcript"], result["clips"],
+                                            model=refine)
             result["timings"]["refine_seconds"] = round(time.perf_counter() - t_refine, 3)
     if info.has_video and not video_source:
         # D-013 order: clips are chosen from the audio/transcript alone, so scene detection

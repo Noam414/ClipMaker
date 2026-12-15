@@ -22,6 +22,7 @@ from clipmaker.brand import (FONT_SUFFIXES, LOGO_SUFFIXES, MAX_FONT_BYTES, MAX_L
                              write_visitor_brand)
 from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
+from clipmaker.refine import available as refine_available
 from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir
 from clipmaker.store import Clip, Job, Project, init_db, session_factory, utcnow
 
@@ -32,7 +33,7 @@ CHUNK = 1024 * 1024
 
 
 def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False,
-                    aspect: str = "9:16", thorough: bool = False) -> dict:
+                    aspect: str = "9:16", thorough: bool = False, accurate: bool = False) -> dict:
     """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033,
     aspect ratio D-034, "thorough" = no pre-scan for long inputs D-045); defaults add nothing,
     so the job runs with the pipeline's own defaults."""
@@ -55,6 +56,11 @@ def _render_options(layout: str = "single", caption_style: str = "bold", emoji: 
         opts["aspect"] = aspect
     if thorough:
         opts["thorough"] = True
+    if accurate:  # D-050: re-transcribe the chosen clips with faster-whisper (refine pass, D-049)
+        from clipmaker.refine import available
+        if not available():
+            raise HTTPException(400, "Accurate captions aren't installed on this server.")
+        opts["refine"] = True
     return opts
 
 def _safe_name(name: str) -> str:
@@ -210,8 +216,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
                caption_style: str = Form("bold"), emoji: bool = Form(False),
                aspect: str = Form("9:16"), brand: bool = Form(False),
-               thorough: bool = Form(False)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough)
+               thorough: bool = Form(False), accurate: bool = Form(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
         kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
@@ -246,8 +252,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
                     emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
-                    thorough: bool = Body(False)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough)
+                    thorough: bool = Body(False), accurate: bool = Body(False)) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
         kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of
@@ -421,6 +427,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             projects = s.scalars(q).all()
             recent = [{"id": p.id, "name": p.name, "status": main_job(p).status if main_job(p) else "-",
                        "clips": len(p.clips)} for p in projects]
-        return TEMPLATES.TemplateResponse(request, "index.html", {"version": __version__, "recent": recent})
+        return TEMPLATES.TemplateResponse(request, "index.html", {"version": __version__, "recent": recent,
+                                                                "accurate_available": refine_available()})
 
     return app

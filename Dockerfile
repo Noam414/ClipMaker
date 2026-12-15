@@ -5,6 +5,9 @@ FROM python:3.13-slim
 # PO-token provider, which runs as its own container (bgutil, GPL-3.0, loaded only into the
 # separate yt-dlp process, D-019).
 ARG WITH_YOUTUBE=0
+# WITH_REFINE=1 adds faster-whisper for the "Accurate captions" option (D-049/D-050; ~+100 MB,
+# the model itself is downloaded from Hugging Face on first use).
+ARG WITH_REFINE=0
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
@@ -16,7 +19,8 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir . \
     && if [ "$WITH_YOUTUBE" = "1" ]; then \
-         pip install --no-cache-dir "yt-dlp-ejs==0.8.0" "bgutil-ytdlp-pot-provider==2.0.2"; fi
+         pip install --no-cache-dir "yt-dlp-ejs==0.8.0" "bgutil-ytdlp-pot-provider==2.0.2"; fi \
+    && if [ "$WITH_REFINE" = "1" ]; then pip install --no-cache-dir ".[refine]"; fi
 
 ENV CLIPMAKER_HOST=0.0.0.0 \
     CLIPMAKER_PORT=8000 \

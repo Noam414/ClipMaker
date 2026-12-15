@@ -10,6 +10,7 @@ services:
       context: ../..
       args:
         WITH_YOUTUBE: "1"
+        WITH_REFINE: "1"  # the "Accurate captions" toggle (D-050)
     image: clipmaker:local
     restart: unless-stopped
     env_file:

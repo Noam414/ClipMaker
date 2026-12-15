@@ -18,9 +18,30 @@ PAD_S = 0.3  # audio decoded around each clip, so its first and last words are w
 OVERLAP_S = 0.05  # a new word must reach this far into the clip to be kept
 
 
-def refine_model() -> str | None:
+DEFAULT_MODEL = "small.en"  # D-047: WER 0.038 and word times within ~0.04 s on long_talk
+
+
+def refine_model(override: str | bool | None = None) -> str | None:
+    """The model for the refine pass: a per-job choice (`True` = the configured or default
+    model, `False` = off) wins over `CLIPMAKER_REFINE`."""
     value = os.environ.get("CLIPMAKER_REFINE", "").strip()
-    return None if value.lower() in ("", "0", "off", "false", "no") else value
+    env = None if value.lower() in ("", "0", "off", "false", "no") else value
+    if override is False:
+        return None
+    if override is True:
+        return env or DEFAULT_MODEL
+    return override or env
+
+
+def available() -> bool:
+    """Whether the optional faster-whisper dependency is installed (the web toggle needs it)."""
+    import importlib.util
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def usable_for(model: str, language: str | None) -> bool:
+    """English-only Whisper models (".en") can't refine other languages (e.g. Hebrew)."""
+    return not (model.endswith(".en") and language not in (None, "en"))
 
 
 def faster_whisper_words(model_name: str, language: str | None):
@@ -66,11 +87,15 @@ def merge_words(segments: list[dict], start: float, end: float, words: list[dict
 
 
 def refine_clips(input_path: str | Path, transcript: dict, clips: list[dict],
-                 words_fn=None) -> dict | None:
+                 words_fn=None, model: str | bool | None = None) -> dict | None:
     """Run the refine pass over `clips` (updates `transcript` and each clip's text in place).
     Returns a summary for clips.json, or None when it is off or unavailable."""
-    name = refine_model()
+    name = refine_model(model)
     if not clips or (words_fn is None and not name):
+        return None
+    if words_fn is None and not usable_for(name, transcript.get("language")):
+        log.warning("refine model %s is English-only; skipping the refine pass for %s",
+                    name, transcript.get("language"))
         return None
     from clipmaker.transcribe import SAMPLE_RATE, clipped, load_audio
 

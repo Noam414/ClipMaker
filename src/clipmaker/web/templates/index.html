@@ -69,6 +69,7 @@
         <label class="pill-check"><input type="checkbox" id="emoji"><span>😄 Emoji</span></label>
         <label class="pill-check"><input type="checkbox" id="use_brand"><span>🎨 My brand kit</span></label>
         <label class="pill-check" title="Videos over an hour are quick-scanned: only the liveliest ~40 % of the talk is transcribed. Tick this to transcribe all of it (slower)."><input type="checkbox" id="thorough"><span>🔎 Thorough (long videos)</span></label>
+        {% if accurate_available %}<label class="pill-check" title="The chosen clips are transcribed a second time with a bigger speech model: far fewer caption mistakes, about 15–60 s more per video."><input type="checkbox" id="accurate"><span>🎯 Accurate captions (slower)</span></label>{% endif %}
       </div>
       <details class="brand" id="brand-kit">
         <summary>Edit brand kit</summary>
@@ -120,7 +121,8 @@
   const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
   function options() {
     return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"),
-            emoji: $("emoji").checked, brand: $("use_brand").checked, thorough: $("thorough").checked};
+            emoji: $("emoji").checked, brand: $("use_brand").checked, thorough: $("thorough").checked,
+            accurate: !!($("accurate") && $("accurate").checked)};
   }
   function busy(on) { $("go").disabled = on; $("go-link").disabled = on; }
   function show(label, frac) {

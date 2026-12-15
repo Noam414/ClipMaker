@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-050: "Accurate captions" per job, and a clip caption WER metric (2026-12-15)
+- Decision: the refine pass (D-049) becomes a per-job option: `run_pipeline(refine=True | "<model>")`, CLI `--refine [MODEL]`, and a web toggle "🎯 Accurate captions (slower)" (`accurate` on upload and link jobs, stored as `refine: true` in the job options). `True` means the server's `CLIPMAKER_REFINE` model, else `small.en`. The toggle is shown only when faster-whisper is installed (`refine.available()`); otherwise the API answers 400. English-only models (`*.en`) skip non-English transcripts (Hebrew) with a warning instead of producing English words. Still **off by default**.
+- Eval: new `clip_caption_wer` per fixture and in the summary (the clips' own text — what the captions show — against the ground-truth sentences whose middle lies in the clip, pooled over clips). On `long_talk` the eval also runs the refine pass on the chosen clips (no render) and reports `refine_clip_caption_wer_before/after` and `refine_s`, so its cost and gain stay visible every night (~+20 s of eval).
+- Alternatives considered: default on (rejected until it is measured on the 2-core ARM server — the 5-minute target, M5.5); running the whole pipeline a second time with refine in the eval (doubles render time for nothing, since refine only changes text).
+- How to reverse: drop the `accurate` form field / `refine` key; remove `REFINE_FIXTURE` from `scripts/eval.py`.
+
 ## D-049: Optional refine pass: re-transcribe only the chosen clips with faster-whisper (2026-12-14)
 - Decision: `CLIPMAKER_REFINE=<faster-whisper model>` (e.g. `small.en`; off by default) adds a stage after clip selection (`refine.py`): each chosen clip's audio (±0.3 s) is transcribed again with faster-whisper (int8, greedy, word timestamps) and those words replace the transcript's words inside the clip, so captions, `clips.json`, the clip text and later caption edits all use the better text and the real word times. The transcript records the refined ranges (`refined`), `clips.json` has `refine` and `timings.refine_seconds`. faster-whisper is an optional extra (`pip install ".[refine]"`, MIT); without it the pass logs a warning and is skipped. Cost is bounded by the clips (max_clips × ≤ 60 s), not by the input length.
 - Measured (render off, 4-core x86 VM, clip text vs ground truth): `long_talk` 5 clips — clip WER **0.130 → 0.013**, +16.6 s; `podcast_landscape` 2 clips — 0.017 → 0.017, +6.5 s; `two_speakers` 1 clip — 0.029 → 0.044 (one espeak word misheard), +3.8 s.

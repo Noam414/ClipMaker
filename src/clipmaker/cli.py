@@ -114,6 +114,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--thorough", action="store_true",
                         help="transcribe all the speech of inputs over an hour (slower; default: a quick "
                              "pre-scan keeps the best ~40%%; or CLIPMAKER_THOROUGH=1)")
+    parser.add_argument("--refine", nargs="?", const=True, default=None, metavar="MODEL",
+                        help="re-transcribe the chosen clips with faster-whisper for accurate captions "
+                             "(default model small.en; needs pip install \".[refine]\"; or CLIPMAKER_REFINE)")
     parser.add_argument("--keep-pauses", action="store_true", help="don't shorten long pauses")
     parser.add_argument("--caption-style", choices=["basic", "bold", "box", "pop"], default="bold",
                         help="caption look; all but 'basic' highlight the spoken word")
@@ -200,7 +203,7 @@ def _process(argv: list[str]) -> int:
                           emoji=args.emoji, hook_title=not args.no_title,
                           progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
                           layout=args.layout, aspect=args.aspect, brand=brand, video_source=video_source,
-                          thorough=args.thorough)
+                          thorough=args.thorough, refine=args.refine)
     print(json.dumps({"clips": len(result["clips"]), "out": str(args.out)}))
     return 0
 

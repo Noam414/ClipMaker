@@ -284,6 +284,7 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
     if transcript is not None and segments:
         metrics["wer"] = round(wer(" ".join(s["text"] for s in segments), transcript), 4)
     metrics["boundary_accuracy"] = boundary_accuracy(clips, segments)
+    metrics["clip_caption_wer"] = clip_caption_wer(clips, segments)
     metrics["hook_start_rate"] = hook_start_rate(clips, segments)
     metrics["dead_air_remaining_s"] = dead_air_remaining(clips, gt.get("dead_air") or [])
     metrics["face_inside_rate"] = face_inside_rate(clips, gt.get("face_track"), gt.get("face_box_size"))
@@ -311,7 +312,8 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
 def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
             "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
-            "split_faces_inside_rate", "aspect_valid_rate", "aspect_face_inside_rate"]
+            "split_faces_inside_rate", "aspect_valid_rate", "aspect_face_inside_rate",
+            "clip_caption_wer"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),
                      "errors": sum(1 for r in per_fixture.values() if r.get("error"))}
@@ -330,6 +332,18 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
         summary["extrapolated_60min_s"] = speed.get("extrapolated_60min_s")
         summary["speed_stages_s"] = speed["stages_s"]
     return summary
+
+
+def clip_caption_wer(clips: list[dict], speech_segments: list[dict]) -> float | None:
+    """WER of the clips' own text (what the captions show) against the ground-truth sentences
+    whose middle lies inside each clip; the clips are pooled, so it is weighted by words."""
+    ref, hyp = [], []
+    for c in clips:
+        inside = [s["text"] for s in speech_segments if c["start"] <= (s["start"] + s["end"]) / 2 <= c["end"]]
+        if inside:
+            ref.append(" ".join(inside))
+            hyp.append(c.get("text") or "")
+    return round(wer(" ".join(ref), " ".join(hyp)), 4) if ref else None
 
 
 def stray_speech(segments, speech_segments, tolerance: float = 0.5) -> dict:
