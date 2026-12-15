@@ -220,7 +220,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     from clipmaker.keywords import hook_title as make_title
     from clipmaker.reframe import plan_reframe
     from clipmaker.render import ASPECTS, center_crop, output_size, render_clip
-    from clipmaker.trim import kept_ranges, output_duration, remap_words
+    from clipmaker.trim import cut_spans, drop_words_in, filler_spans, kept_ranges, output_duration, remap_words
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
@@ -235,6 +235,9 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     brand = o["brand"] or {}
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
         if o["remove_dead_air"] else [[clip["start"], clip["end"]]]
+    fillers = filler_spans(all_words, clip["start"], clip["end"]) if o["remove_dead_air"] else []
+    if fillers:  # "um"/"uh" inside sentences, only where the refine pass gave real word times (D-051)
+        ranges = cut_spans(ranges, fillers)
     t_clip = time.perf_counter()
     s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
     plan = plan_reframe(src, s0, s1, vinfo.width, vinfo.height, crop,
@@ -247,7 +250,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     overlays = None
     if o["captions"]:
         source_words = words if words is not None else all_words
-        cw = remap_words(clip_words(source_words, clip["start"], clip["end"]), ranges)
+        cw = remap_words(drop_words_in(clip_words(source_words, clip["start"], clip["end"]), fillers), ranges)
         caps = group_words(cw, 0.0)
         if title is None:
             title = make_title(clip["text"]) if o["hook_title"] else ""
@@ -300,6 +303,8 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     clip["output_duration"] = round(output_duration(ranges), 3)
     clip["file"] = name
     clip["kept_ranges"] = ranges
+    if fillers:
+        clip["fillers_cut"] = len(fillers)
     track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
     clip["crop_track"] = [[round(row[0] + off, 3), *row[1:]] for row in track]
     clip["reframe"] = f"follow-{plan.axis}:{plan.source}" if plan and plan.axis else "static"

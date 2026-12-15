@@ -79,7 +79,7 @@ def merge_words(segments: list[dict], start: float, end: float, words: list[dict
         m = mid(w)
         seg = min(segments, key=lambda s: 0.0 if s["start"] <= m <= s["end"]
                   else min(abs(s["start"] - m), abs(s["end"] - m)))
-        seg["words"].append(w)
+        seg["words"].append({**w, "exact": True})  # real word times: fillers may be cut (D-051)
     for seg in segments:
         seg["words"].sort(key=lambda w: w["start"])
         if seg["words"]:

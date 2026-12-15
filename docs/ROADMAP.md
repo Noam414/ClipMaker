@@ -40,7 +40,7 @@ M8 and M9 are later: start them only after M7 is deployed.
 - [x] Highlight scoring heuristics: hook phrases, questions, numbers, emotion words, completeness, pacing
 - [x] Optional LLM scoring behind an interface, off by default; the API key is a NEEDS_HUMAN item
 - [x] Dead-air removal: long pauses shortened, filler-only chunks ("um") dropped
-- [ ] Filler words inside sentences ("um", "so"): needs accurate word timestamps (forced alignment or a model with token times). Deferred, see D-006
+- [x] Filler words inside sentences ("um", "uh"): cut where the refine pass gave real word times (D-051). "so"/"like" stay (often real words); without refine nothing is cut (D-006)
 - [x] Eval: share of clips starting on a hook, dead air remaining
 
 ## M3: Reframing
@@ -98,7 +98,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] Clip refine pass, part 1 (D-047, D-049): `CLIPMAKER_REFINE=small.en` re-transcribes only the selected clips with faster-whisper for caption text and real word times (opt-in, `pip install ".[refine]"`); `long_talk` clip WER 0.130 → 0.013 for +17 s
 - [x] Clip refine pass, part 2: an eval metric for clip caption WER (`clip_caption_wer`; refine measured on `long_talk` only: 0.130 → 0.013, +30 s), a web toggle "🎯 Accurate captions (slower)" and CLI `--refine` (D-050)
 - [ ] Clip refine pass, part 3: measure the cost on the 2-core ARM server (H-002); default on only if the 5-minute target still holds
-- [ ] In-sentence filler removal (D-006) on the refined word times (cut "um"/"uh" inside clips when refine ran)
+- [x] In-sentence filler removal (D-006) on the refined word times: "um"/"uh" cut inside clips when refine ran, also on re-render after an edit; eval `filler_cut_recall` 1.0, `filler_false_cuts` 0 (D-051)
 - [x] (H-006 resolved 2026-12-09) YouTube/Twitch are reachable: a nightly check of the yt-dlp path on one real public link (metadata + a short audio section, deleted right after; no copyrighted file kept or committed), and note whether the VM hits the bot check. Done 2026-12-14 (D-048): `clipmaker platform-check --probe <url>` (metadata only); the VM **hits the bot check** on YouTube without the H-007 helpers. Run it each night on `https://www.youtube.com/watch?v=aqz-KE-bpKQ` (CC-BY) and log the status
 - [ ] Try the PO-token provider (H-007 step 1) against a real YouTube link from a datacenter IP: in CI or on the Oracle server once it is up (the agent VM could not build it, D-048)
 - [ ] DASH `.mpd` links (same approach as HLS; only if real sources need it)

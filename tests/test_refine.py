@@ -30,7 +30,7 @@ def test_merge_replaces_only_words_inside_the_range():
            {"start": 2.1, "end": 2.6, "word": "hello"}, {"start": 3.0, "end": 3.5, "word": "world."}]
     refine.merge_words(segs, 0.0, 4.5, new)
     assert segs[0]["text"] == "Um, so hello world."
-    assert segs[0]["words"][0] == {"start": 0.1, "end": 0.4, "word": "Um,"}
+    assert segs[0]["words"][0] == {"start": 0.1, "end": 0.4, "word": "Um,", "exact": True}
     assert segs[1]["text"] == "next one"  # outside the clip: untouched
 
 
@@ -133,3 +133,58 @@ def test_web_accurate_option(tmp_path, monkeypatch):
     assert 'id="accurate"' not in client.get("/").text
     r = client.post("/api/projects/link", json={"url": "https://93.184.215.14/v.mp4", "accurate": True})
     assert r.status_code == 400 and "Accurate captions" in r.text
+
+
+def test_filler_spans_only_on_exact_words():
+    from clipmaker.trim import filler_spans
+    words = [{"start": 1.0, "end": 1.5, "word": "Hello", "exact": True},
+             {"start": 1.4, "end": 2.0, "word": "Um,", "exact": True},  # overlaps "Hello": clamped
+             {"start": 1.9, "end": 2.3, "word": "so", "exact": True},  # "so" is not cut
+             {"start": 3.0, "end": 3.5, "word": "uh", "exact": True},
+             {"start": 3.6, "end": 3.65, "word": "um", "exact": True},  # too short to cut
+             {"start": 5.0, "end": 5.5, "word": "um"}]  # estimated times: never cut (D-006)
+    assert filler_spans(words, 0.0, 10.0) == [(1.5, 1.9), (3.0, 3.5)]
+    assert filler_spans(words, 2.5, 10.0) == [(3.0, 3.5)]
+
+
+def test_cut_spans_and_caption_words():
+    from clipmaker.trim import cut_spans, drop_words_in, output_duration
+    ranges = [[0.0, 4.0], [6.0, 10.0]]
+    out = cut_spans(ranges, [(1.0, 1.5), (5.0, 6.02), (9.98, 10.5)])
+    assert out == [[0.0, 1.0], [1.5, 4.0], [6.02, 9.98]]
+    assert round(output_duration(out), 2) == 7.46
+    assert cut_spans([[0.0, 1.0]], [(0.0, 1.0)]) == [[0.0, 1.0]]  # never cut a whole clip away
+    words = [{"start": 0.5, "end": 0.9, "word": "a"}, {"start": 1.0, "end": 1.5, "word": "um"}]
+    assert [w["word"] for w in drop_words_in(words, [(1.0, 1.5)])] == ["a"]
+
+
+def test_pipeline_cuts_a_refined_filler(tmp_path, monkeypatch):
+    """End to end on a fixture: a fake refine model hears "um" in the middle of the clip; the
+    rendered clip skips it and its captions don't show it."""
+    import json as _json
+    from pathlib import Path
+
+    from clipmaker.pipeline import run_pipeline
+
+    root = Path(__file__).parent / "fixtures" / "videos"
+    if not (root / "manifest.json").is_file():
+        pytest.skip("fixtures missing: run scripts/make_test_videos.py")
+    gt = _json.loads((root / "manifest.json").read_text())["fixtures"]["portrait_short"]
+
+    def fake_model(name, language):
+        def run(samples, offset):
+            dur = len(samples) / 16000
+            mid = offset + dur / 2
+            ws = [{"start": round(offset + 0.3 + 0.5 * i, 3), "end": round(offset + 0.7 + 0.5 * i, 3), "word": "word"}
+                  for i in range(int((dur - 0.6) / 0.5)) if abs(offset + 0.5 + 0.5 * i - mid) > 0.6]
+            ws.append({"start": round(mid - 0.2, 3), "end": round(mid + 0.2, 3), "word": "Um,"})
+            return sorted(ws, key=lambda w: w["start"])
+        return run
+    monkeypatch.setattr(refine, "faster_whisper_words", fake_model)
+    kw = dict(language="en", max_clips=1, hook_title=False, zoom=False, reframe=False)
+    plain = run_pipeline(root / gt["file"], tmp_path / "plain", **kw)["clips"][0]
+    clip = run_pipeline(root / gt["file"], tmp_path / "refined", refine="fake", **kw)["clips"][0]
+    mid = round((clip["start"] - refine.PAD_S + clip["end"] + refine.PAD_S) / 2, 3)
+    assert not any(a < mid < b for a, b in clip["kept_ranges"])
+    assert clip["output_duration"] < plain["output_duration"] - 0.3
+    assert clip["fillers_cut"] == 1

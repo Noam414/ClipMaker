@@ -108,8 +108,32 @@ def _refine_metrics(gt: dict, full: dict) -> dict:
     transcript, clips = copy.deepcopy(full["transcript"]), copy.deepcopy(full["clips"])
     t0 = time.perf_counter()
     refine_clips(FIXTURES / gt["file"], transcript, clips, model=DEFAULT_MODEL)
+    elapsed = time.perf_counter() - t0
+    # D-051: "um"/"uh" the refined word times let the render cut, vs those really spoken in the clips
+    from clipmaker.trim import FILLERS, filler_spans
+    words = [w for s in transcript["segments"] for w in s.get("words", [])]
+    found = sum(len(filler_spans(words, c["start"], c["end"])) for c in clips)
+    spoken = sum(1 for c in clips for s in gt["speech_segments"]
+                 if c["start"] <= (s["start"] + s["end"]) / 2 <= c["end"]
+                 for w in s["text"].lower().split() if w.strip(".,!?") in FILLERS)
+    # the chosen clips rarely hold a filler, so also refine two sentences that start with "Um,"
+    # and check the cut lands on it: a hit starts within ~0.5 s of the sentence start
+    probes = [seg for seg in gt["speech_segments"]
+              if seg["text"].lower().split()[0].strip(".,!?") in FILLERS][:2]
+    hits = misses = false_cuts = 0
+    if probes:
+        tr2 = copy.deepcopy(full["transcript"])
+        pclips = [{"start": max(0.0, seg["start"] - 0.3), "end": seg["end"], "text": ""} for seg in probes]
+        refine_clips(FIXTURES / gt["file"], tr2, pclips, model=DEFAULT_MODEL)
+        words2 = [w for s in tr2["segments"] for w in s.get("words", [])]
+        for seg, c in zip(probes, pclips):
+            spans = filler_spans(words2, c["start"], c["end"])
+            ok = [a for a, b in spans if abs(a - seg["start"]) <= 0.5 and b <= seg["start"] + 1.0]
+            hits, misses = hits + bool(ok), misses + (not ok)
+            false_cuts += len(spans) - len(ok)
     return {"refined_clip_caption_wer": clip_caption_wer(clips, gt["speech_segments"]),
-            "refine_s": round(time.perf_counter() - t0, 2)}
+            "refine_s": round(elapsed, 2), "refine_fillers_cut": found, "fillers_in_clips": spoken,
+            "filler_probe_hits": hits, "filler_probe_misses": misses, "filler_probe_false_cuts": false_cuts}
 
 
 def _prescan_ranking_metrics(name: str, gt: dict) -> dict:
@@ -222,6 +246,8 @@ def main(argv: list[str] | None = None) -> int:
                 summary["refine_clip_caption_wer_before"] = per_fixture[REFINE_FIXTURE]["metrics"]["clip_caption_wer"]
                 summary["refine_clip_caption_wer_after"] = ref["refined_clip_caption_wer"]
                 summary["refine_s"] = ref["refine_s"]
+                summary["filler_cut_recall"] = round(ref["filler_probe_hits"] / max(1, ref["filler_probe_hits"] + ref["filler_probe_misses"]), 3)
+                summary["filler_false_cuts"] = ref["filler_probe_false_cuts"]
             print(f"{REFINE_FIXTURE} (refine): {json.dumps(ref)}", flush=True)
         except Exception as exc:
             per_fixture[REFINE_FIXTURE]["error"] = f"refine: {type(exc).__name__}: {exc}"
