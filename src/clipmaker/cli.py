@@ -5,7 +5,7 @@
     clipmaker platform-check                show the YouTube/Twitch (yt-dlp) anti-bot setup
     clipmaker platform-check --probe <url>  metadata-only test of one real link (bot check?)
     clipmaker backup [--out D] [--keep N]   gzipped copy of the SQLite database (safe while running)
-    clipmaker user add|passwd|remove|list   accounts for CLIPMAKER_AUTH=1 (password prompt or stdin)
+    clipmaker user add|passwd|remove|list|admin  accounts for CLIPMAKER_AUTH=1 (password prompt or stdin)
     clipmaker <input.mp4> --out <dir>       make clips (pipeline; grows through M1)
 """
 from __future__ import annotations
@@ -108,9 +108,11 @@ def _user(argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="clipmaker user",
                                      description="Manage sign-in accounts (used when CLIPMAKER_AUTH=1).")
-    parser.add_argument("action", choices=["add", "passwd", "remove", "list"])
+    parser.add_argument("action", choices=["add", "passwd", "remove", "list", "admin"])
     parser.add_argument("name", nargs="?", help="user name (not for list)")
     parser.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    parser.add_argument("--admin", action="store_true", help="add: the new user manages users on /account")
+    parser.add_argument("--off", action="store_true", help="admin: take the admin role away")
     args = parser.parse_args(argv)
     if args.action != "list" and not args.name:
         parser.error("a user name is needed")
@@ -121,10 +123,13 @@ def _user(argv: list[str]) -> int:
             for name in accounts.list_users(engine):
                 print(name)
         elif args.action == "add":
-            name = accounts.add_user(engine, args.name, _read_password(args.password_stdin))
-            print(f"added {name}")
+            name = accounts.add_user(engine, args.name, _read_password(args.password_stdin), admin=args.admin)
+            print(f"added {name}" + (" (admin)" if args.admin else ""))
             if not accounts.auth_enabled():
                 print("note: sign-in is off; set CLIPMAKER_AUTH=1 to require it", file=sys.stderr)
+        elif args.action == "admin":
+            accounts.set_admin(engine, args.name, not args.off)
+            print(f"{args.name} is {'no longer' if args.off else 'now'} an admin")
         elif args.action == "passwd":
             accounts.set_password(engine, args.name, _read_password(args.password_stdin))
             print(f"password changed; {args.name} is signed out everywhere")

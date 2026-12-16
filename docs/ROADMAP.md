@@ -120,7 +120,7 @@ scene detection ~4 s/min (on the whole video), render ~10 s per clip.
 - [x] Performance: caching transcripts (audio hash + settings, `CLIPMAKER_TRANSCRIPT_CACHE_HOURS`, expires with the projects on the server; D-035) (parallel rendering moved to M5.5)
 - [x] Docs for self-hosting (`docs/SELF_HOSTING.md`; the image itself is in M7)
 - [x] Basic auth and multiple users, part 1: `CLIPMAKER_AUTH=1`, `users` table, `clipmaker user add|passwd|remove|list`, `/login`/`/logout`, per-user projects, brand kit and daily limit, login throttle (D-052)
-- [ ] Basic auth and multiple users, part 2: admin role, user list page in the browser (add/remove), "change my password"
+- [x] Basic auth and multiple users, part 2: admin role, user list page in the browser (add/remove), "change my password" (`/account`, D-053)
 
 ## M6.5: Website redesign — 5 designs for the owner to choose (owner request 2026-11-30)
 Start after the remaining M2–M4 items and the M6 brand kit. Split across nights if needed.

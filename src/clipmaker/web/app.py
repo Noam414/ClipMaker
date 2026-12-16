@@ -109,8 +109,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     app.state.login_throttle = throttle
     open_paths = ("/login", "/logout", "/api/health")
 
-    def _session_user(request: Request) -> str | None:
-        """The signed-in user name, if the session cookie is valid for a user that still exists."""
+    def _session_user(request: Request) -> tuple[str, bool] | None:
+        """(user name, is admin) if the session cookie is valid for a user that still exists."""
         parts = acc.session_user(request.cookies.get(acc.COOKIE))
         if parts is None:
             return None
@@ -118,14 +118,16 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             user = s.scalar(select(User).where(User.username == parts[0]))
         if user is None or not acc.check_session(key, request.cookies.get(acc.COOKIE), user.password_hash):
             return None
-        return user.username
+        return user.username, bool(user.is_admin)
 
     @app.middleware("http")
     async def visitor_cookie(request: Request, call_next):
         request.state.user = None
+        request.state.is_admin = False
         if acc.auth_enabled():
             path = request.url.path
-            user = await run_in_threadpool(_session_user, request)
+            found = await run_in_threadpool(_session_user, request)
+            user = found[0] if found else None
             if user is None and not (path in open_paths or path.startswith("/static/")):
                 if path.startswith(("/api/", "/media/")) or path.endswith(".zip"):
                     return JSONResponse({"detail": "Please sign in."}, status_code=401)
@@ -133,6 +135,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=303)
             if user is not None:
                 request.state.user = user
+                request.state.is_admin = found[1]
                 request.state.visitor = acc.owner_id(user)
                 return await call_next(request)
         vid = vis.verify(key, request.cookies.get(vis.COOKIE))
@@ -490,6 +493,74 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         response = RedirectResponse("/login" if acc.auth_enabled() else "/", status_code=303)
         response.delete_cookie(acc.COOKIE)
         return response
+
+    def _signed_in(request: Request) -> str:
+        if not acc.auth_enabled() or not request.state.user:
+            raise HTTPException(404, "Sign-in is off on this server.")
+        return request.state.user
+
+    def _account_page(request: Request, message: str = "", error: str = "", status_code: int = 200):
+        users = []
+        if request.state.is_admin:
+            with Session() as s:
+                users = [{"name": u.username, "admin": u.is_admin, "since": u.created_at.date().isoformat()}
+                         for u in s.scalars(select(User).order_by(User.username))]
+        return TEMPLATES.TemplateResponse(request, "account.html", {
+            "users": users, "message": message, "error": error, "min_password": acc.MIN_PASSWORD},
+            status_code=status_code)
+
+    @app.get("/account", response_class=HTMLResponse)
+    def account(request: Request):
+        _signed_in(request)
+        return _account_page(request)
+
+    @app.post("/account/password", response_class=HTMLResponse)
+    def change_password(request: Request, current: str = Form(""), new: str = Form(""), again: str = Form("")):
+        name = _signed_in(request)
+        with Session() as s:
+            user = s.scalar(select(User).where(User.username == name))
+            if not acc.verify_password(current, user.password_hash):
+                return _account_page(request, error="Your current password is wrong.", status_code=400)
+            if new != again:
+                return _account_page(request, error="The new passwords don't match.", status_code=400)
+            try:
+                acc.check_password_rules(new)
+            except ValueError as exc:
+                return _account_page(request, error=str(exc).capitalize() + ".", status_code=400)
+            user.password_hash = acc.hash_password(new)
+            s.commit()
+            fresh = acc.make_session(key, name, user.password_hash)
+        # Other browsers are signed out (their cookie is bound to the old hash); this one stays in.
+        response = _account_page(request, message="Password changed. Your other devices are signed out.")
+        response.set_cookie(acc.COOKIE, fresh, max_age=int(acc.session_days() * 86400), httponly=True,
+                            samesite="lax", secure=request.url.scheme == "https")
+        return response
+
+    def _need_admin(request: Request) -> None:
+        _signed_in(request)
+        if not request.state.is_admin:
+            raise HTTPException(403, "Only admins can manage users.")
+
+    @app.post("/account/users", response_class=HTMLResponse)
+    def admin_add_user(request: Request, username: str = Form(""), password: str = Form(""),
+                       admin: bool = Form(False)):
+        _need_admin(request)
+        try:
+            name = acc.add_user(engine, username, password, admin=admin)
+        except ValueError as exc:
+            return _account_page(request, error=str(exc).capitalize() + ".", status_code=400)
+        return _account_page(request, message=f"Added {name}. Give them their password yourself.")
+
+    @app.post("/account/users/{username}/delete", response_class=HTMLResponse)
+    def admin_remove_user(request: Request, username: str):
+        _need_admin(request)
+        if username == request.state.user:
+            return _account_page(request, error="You can't remove yourself.", status_code=400)
+        try:
+            acc.remove_user(engine, username)
+        except ValueError as exc:
+            return _account_page(request, error=str(exc).capitalize() + ".", status_code=404)
+        return _account_page(request, message=f"Removed {username}. Their videos are deleted with the usual clean-up.")
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):

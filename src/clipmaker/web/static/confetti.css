@@ -187,7 +187,15 @@ form.edit .status.err { color: var(--bad); }
 .login { max-width: 420px; margin: 24px auto 64px; padding: 0 16px; }
 .login-card { display: flex; flex-direction: column; }
 .login-card h1 { margin: 0 0 6px; }
-.login-card input { flex: none; width: 100%; box-sizing: border-box; }
+.login-card input[type=text], .login-card input[type=password] { flex: none; width: 100%; box-sizing: border-box; }
 .login-card .btn { margin-top: 12px; }
 .signout { display: inline; margin: 0; }
 .signout button { background: none; border: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+.account { display: flex; flex-direction: column; gap: 22px; }
+.account .note.ok { margin: 0; font-weight: 700; color: var(--ink); background: var(--sun); border: 2.5px solid var(--ink); border-radius: 14px; padding: 10px 14px; }
+.user-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.user-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 2px dashed var(--line, #e3d6c4); }
+.user-list form { margin: 0; }
+.add-user { display: flex; flex-direction: column; }
+.add-user h3 { margin: 14px 0 0; }
+.add-user .tick { margin-top: 12px; }

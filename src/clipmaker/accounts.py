@@ -10,6 +10,8 @@ login page itself, `/api/health` and the static files. Accounts are created on t
   out every browser of that user. Sessions last `CLIPMAKER_SESSION_DAYS` (default 30).
 - Each user owns their projects and brand kit: the visitor id of a signed-in browser is a
   stable id derived from the user name (`owner_id`), and private mode is always on with auth.
+- Admins (`clipmaker user add --admin`, or `clipmaker user admin <name>`) can add and remove
+  users on the `/account` page; every user can change their own password there (D-053).
 - Failed logins are throttled per IP (in memory): 10 failures in 15 minutes -> 429.
 """
 from __future__ import annotations
@@ -145,7 +147,7 @@ class LoginThrottle:
 
 # --- user management (used by the CLI) ---------------------------------------------------------
 
-def add_user(engine, username: str, password: str):
+def add_user(engine, username: str, password: str, admin: bool = False):
     from sqlalchemy import select
 
     from clipmaker.store import User, session_factory
@@ -155,7 +157,7 @@ def add_user(engine, username: str, password: str):
     with session_factory(engine)() as s:
         if s.scalar(select(User).where(User.username == username)):
             raise ValueError(f"user {username!r} already exists")
-        s.add(User(username=username, password_hash=hash_password(password)))
+        s.add(User(username=username, password_hash=hash_password(password), is_admin=admin))
         s.commit()
     return username
 
@@ -184,6 +186,19 @@ def remove_user(engine, username: str) -> None:
         if user is None:
             raise ValueError(f"no user {username!r}")
         s.delete(user)
+        s.commit()
+
+
+def set_admin(engine, username: str, admin: bool) -> None:
+    from sqlalchemy import select
+
+    from clipmaker.store import User, session_factory
+
+    with session_factory(engine)() as s:
+        user = s.scalar(select(User).where(User.username == normalize_username(username)))
+        if user is None:
+            raise ValueError(f"no user {username!r}")
+        user.is_admin = admin
         s.commit()
 
 

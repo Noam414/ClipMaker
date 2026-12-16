@@ -69,7 +69,7 @@ The server kit turns these on (D-029, D-030, D-031); a private install can leave
 - `CLIPMAKER_RETENTION_HOURS=24`: projects (video and clips) are deleted 24 h after upload
 - `CLIPMAKER_MIN_FREE_GB=10`: the oldest projects go first when the disk runs low; new jobs wait if still full
 - `CLIPMAKER_PRIVATE=1`: each visitor sees only their own projects
-- `CLIPMAKER_AUTH=1` (off in the kit): a members-only server. Every page needs a sign-in; create accounts on the server with `clipmaker user add <name>` (in Docker: `docker compose exec app clipmaker user add <name>`), change a password with `clipmaker user passwd <name>` (signs that user out everywhere), `user remove`, `user list`. Each user has their own projects, brand kit and daily limit
+- `CLIPMAKER_AUTH=1` (off in the kit): a members-only server. Every page needs a sign-in; create accounts on the server with `clipmaker user add <name>` (in Docker: `docker compose exec app clipmaker user add <name>`), change a password with `clipmaker user passwd <name>` (signs that user out everywhere), `user remove`, `user list`. Make yourself an admin (`clipmaker user add <name> --admin`) to add and remove users in the browser on the **Account** page, where every user can also change their own password. Each user has their own projects, brand kit and daily limit
 - `CLIPMAKER_DAILY_LIMIT=5`: videos per visitor per 24 h (per browser cookie and per IP)
 - `CLIPMAKER_MAX_EDITS=20`: re-renders of edited clips per project
 

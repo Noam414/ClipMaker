@@ -150,5 +150,57 @@ def test_user_cli(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out.split() == ["noam"]
     monkeypatch.setattr("sys.stdin", io.StringIO("new password!\n"))
     assert main(["user", "passwd", "noam", "--password-stdin"]) == 0
+    assert main(["user", "admin", "noam"]) == 0
+    assert main(["user", "admin", "noam", "--off"]) == 0
     assert main(["user", "remove", "noam"]) == 0
     assert main(["user", "remove", "noam"]) == 1
+
+
+def test_change_my_password_keeps_this_browser_signed_in(tmp_path, monkeypatch):
+    app, _ = _app(tmp_path, monkeypatch, users=("noam",))
+    here, other = TestClient(app), TestClient(app)
+    _login(here, "noam")
+    _login(other, "noam")
+    page = here.get("/account")
+    assert page.status_code == 200 and "Change my password" in page.text and "Add a user" not in page.text
+    bad = here.post("/account/password", data={"current": "wrong one!", "new": "brand new pw", "again": "brand new pw"})
+    assert bad.status_code == 400 and "current password is wrong" in bad.text
+    assert here.post("/account/password", data={"current": PW, "new": "brand new pw",
+                                                "again": "other new pw"}).status_code == 400
+    assert here.post("/account/password", data={"current": PW, "new": "short", "again": "short"}).status_code == 400
+    ok = here.post("/account/password", data={"current": PW, "new": "brand new pw", "again": "brand new pw"})
+    assert ok.status_code == 200 and "Password changed" in ok.text
+    assert here.get("/api/brand").status_code == 200  # this browser got a fresh cookie
+    assert other.get("/api/brand").status_code == 401  # the other one is signed out
+    assert _login(TestClient(app), "noam", "brand new pw").status_code == 303
+
+
+def test_admin_adds_and_removes_users(tmp_path, monkeypatch):
+    app, engine = _app(tmp_path, monkeypatch, users=("dana",))
+    acc.add_user(engine, "noam", PW, admin=True)
+    noam, dana = TestClient(app), TestClient(app)
+    _login(noam, "noam")
+    _login(dana, "dana")
+    # Not an admin: no user list, and the admin actions are refused.
+    assert dana.post("/account/users", data={"username": "eve", "password": PW}).status_code == 403
+    assert dana.post("/account/users/noam/delete").status_code == 403
+    page = noam.get("/account")
+    assert "Add a user" in page.text and "dana" in page.text
+    r = noam.post("/account/users", data={"username": "Eve", "password": PW, "admin": "true"})
+    assert r.status_code == 200 and "Added eve" in r.text
+    assert acc.list_users(engine) == ["dana", "eve", "noam"]
+    assert noam.post("/account/users", data={"username": "eve", "password": PW}).status_code == 400  # exists
+    assert noam.post("/account/users", data={"username": "x y", "password": PW}).status_code == 400
+    assert noam.post("/account/users/noam/delete").status_code == 400  # not yourself
+    assert noam.post("/account/users/dana/delete").status_code == 200
+    assert dana.get("/api/brand").status_code == 401
+    assert noam.post("/account/users/dana/delete").status_code == 404
+    eve = TestClient(app)
+    _login(eve, "eve")
+    assert "Add a user" in eve.get("/account").text
+
+
+def test_account_page_off_without_auth(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLIPMAKER_AUTH", raising=False)
+    client = TestClient(create_app(_settings(tmp_path), runner=fake_runner))
+    assert client.get("/account").status_code == 404
