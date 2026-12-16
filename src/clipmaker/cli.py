@@ -5,6 +5,7 @@
     clipmaker platform-check                show the YouTube/Twitch (yt-dlp) anti-bot setup
     clipmaker platform-check --probe <url>  metadata-only test of one real link (bot check?)
     clipmaker backup [--out D] [--keep N]   gzipped copy of the SQLite database (safe while running)
+    clipmaker user add|passwd|remove|list   accounts for CLIPMAKER_AUTH=1 (password prompt or stdin)
     clipmaker <input.mp4> --out <dir>       make clips (pipeline; grows through M1)
 """
 from __future__ import annotations
@@ -84,6 +85,54 @@ def _backup(argv: list[str]) -> int:
             print(backup_sqlite(db_file, Path(args.out), keep=args.keep))
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"clipmaker backup: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _read_password(from_stdin: bool) -> str:
+    if from_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    import getpass
+
+    first = getpass.getpass("Password: ")
+    if getpass.getpass("Again: ") != first:
+        raise ValueError("the passwords don't match")
+    return first
+
+
+def _user(argv: list[str]) -> int:
+    from clipmaker import accounts
+    from clipmaker.config import get_settings
+    from clipmaker.db import make_engine
+    from clipmaker.store import init_db
+
+    parser = argparse.ArgumentParser(prog="clipmaker user",
+                                     description="Manage sign-in accounts (used when CLIPMAKER_AUTH=1).")
+    parser.add_argument("action", choices=["add", "passwd", "remove", "list"])
+    parser.add_argument("name", nargs="?", help="user name (not for list)")
+    parser.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    args = parser.parse_args(argv)
+    if args.action != "list" and not args.name:
+        parser.error("a user name is needed")
+    engine = make_engine(get_settings().database_url)
+    init_db(engine)
+    try:
+        if args.action == "list":
+            for name in accounts.list_users(engine):
+                print(name)
+        elif args.action == "add":
+            name = accounts.add_user(engine, args.name, _read_password(args.password_stdin))
+            print(f"added {name}")
+            if not accounts.auth_enabled():
+                print("note: sign-in is off; set CLIPMAKER_AUTH=1 to require it", file=sys.stderr)
+        elif args.action == "passwd":
+            accounts.set_password(engine, args.name, _read_password(args.password_stdin))
+            print(f"password changed; {args.name} is signed out everywhere")
+        else:
+            accounts.remove_user(engine, args.name)
+            print(f"removed {args.name} (their projects stay until the usual clean-up)")
+    except ValueError as exc:
+        print(f"clipmaker user: {exc}", file=sys.stderr)
         return 1
     return 0
 
@@ -218,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
         return _probe(argv[1:])
     if argv and argv[0] == "backup":
         return _backup(argv[1:])
+    if argv and argv[0] == "user":
+        return _user(argv[1:])
     if argv and argv[0] in ("--version", "-V"):
         print(__version__)
         return 0

@@ -9,11 +9,13 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 
 from clipmaker import __version__
@@ -24,7 +26,7 @@ from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
 from clipmaker.refine import available as refine_available
 from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir
-from clipmaker.store import Clip, Job, Project, init_db, session_factory, utcnow
+from clipmaker.store import Clip, Job, Project, User, init_db, session_factory, utcnow
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
@@ -101,8 +103,38 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     key = vis.secret_key(settings.data_dir)
 
+    from clipmaker import accounts as acc
+
+    throttle = acc.LoginThrottle()
+    app.state.login_throttle = throttle
+    open_paths = ("/login", "/logout", "/api/health")
+
+    def _session_user(request: Request) -> str | None:
+        """The signed-in user name, if the session cookie is valid for a user that still exists."""
+        parts = acc.session_user(request.cookies.get(acc.COOKIE))
+        if parts is None:
+            return None
+        with Session() as s:
+            user = s.scalar(select(User).where(User.username == parts[0]))
+        if user is None or not acc.check_session(key, request.cookies.get(acc.COOKIE), user.password_hash):
+            return None
+        return user.username
+
     @app.middleware("http")
     async def visitor_cookie(request: Request, call_next):
+        request.state.user = None
+        if acc.auth_enabled():
+            path = request.url.path
+            user = await run_in_threadpool(_session_user, request)
+            if user is None and not (path in open_paths or path.startswith("/static/")):
+                if path.startswith(("/api/", "/media/")) or path.endswith(".zip"):
+                    return JSONResponse({"detail": "Please sign in."}, status_code=401)
+                nxt = path + (f"?{request.url.query}" if request.url.query else "")
+                return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=303)
+            if user is not None:
+                request.state.user = user
+                request.state.visitor = acc.owner_id(user)
+                return await call_next(request)
         vid = vis.verify(key, request.cookies.get(vis.COOKIE))
         fresh = vid is None
         request.state.visitor = vid or vis.new_id()
@@ -129,7 +161,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         since = utcnow() - timedelta(hours=24)
         who = Project.owner == request.state.visitor
         ip = _ip(request)
-        if ip:
+        if ip and request.state.user is None:  # signed-in users may share an office IP
             who = who | (Project.client_ip == ip)
         with Session() as s:
             used = s.scalar(select(func.count()).select_from(Project).where(Project.created_at >= since, who))
@@ -417,6 +449,47 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             return TEMPLATES.TemplateResponse(request, "project.html",
                                               {"project": p, "job": job, "clips": clips, "editing": editing,
                                                "keep_hours": keep, "delete_in": delete_in})
+
+    def _safe_next(nxt: str) -> str:
+        # Only same-site paths: "/x" but never "//evil.example" or "/\\evil".
+        return nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else "/"
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/"):
+        if not acc.auth_enabled():
+            return RedirectResponse("/", status_code=303)
+        return TEMPLATES.TemplateResponse(request, "login.html", {"next": _safe_next(next), "error": ""})
+
+    @app.post("/login")
+    def login(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
+        if not acc.auth_enabled():
+            return RedirectResponse("/", status_code=303)
+        ip = _ip(request)
+        nxt = _safe_next(next)
+        if throttle.blocked(ip):
+            return TEMPLATES.TemplateResponse(request, "login.html", {
+                "next": nxt, "error": "Too many attempts. Please wait 15 minutes."}, status_code=429)
+        name = (username or "").strip().lower()
+        with Session() as s:
+            user = s.scalar(select(User).where(User.username == name)) if acc.USERNAME_RE.match(name) else None
+        if user is None:
+            acc.dummy_verify(password)
+        if user is None or not acc.verify_password(password, user.password_hash):
+            throttle.fail(ip)
+            return TEMPLATES.TemplateResponse(request, "login.html", {
+                "next": nxt, "error": "Wrong user name or password."}, status_code=401)
+        throttle.reset(ip)
+        response = RedirectResponse(nxt, status_code=303)
+        response.set_cookie(acc.COOKIE, acc.make_session(key, user.username, user.password_hash),
+                            max_age=int(acc.session_days() * 86400), httponly=True, samesite="lax",
+                            secure=request.url.scheme == "https")
+        return response
+
+    @app.post("/logout")
+    def logout() -> RedirectResponse:
+        response = RedirectResponse("/login" if acc.auth_enabled() else "/", status_code=303)
+        response.delete_cookie(acc.COOKIE)
+        return response
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):

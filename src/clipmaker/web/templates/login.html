@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff6ea">
+  <title>Sign in · ClipMaker</title>
+  <link rel="stylesheet" href="/static/confetti.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+</header>
+<main class="login">
+  <form class="card login-card" method="post" action="/login">
+    <h1>Sign in</h1>
+    <p class="hint">This ClipMaker server is for its members. Ask the owner for an account.</p>
+    <input type="hidden" name="next" value="{{ next }}">
+    <label class="label" for="username">User name</label>
+    <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" required autofocus>
+    <label class="label" for="password">Password</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required>
+    <p class="err" id="login_error" role="alert">{{ error }}</p>
+    <button class="btn big" type="submit">Sign in</button>
+  </form>
+</main>
+</body>
+</html>

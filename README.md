@@ -49,6 +49,7 @@ the YouTube PO-token helper. Without a domain the site gets `https://<your-ip-wi
 set `CLIPMAKER_DOMAIN` in `deploy/oracle/.env` to use your own. Update: `git pull && sudo deploy/oracle/setup.sh`.
 Check a running site: `python scripts/smoke_live.py https://<site> --video short.mp4 --edit` (prints `SMOKE OK`).
 The database is backed up nightly to `<data>/backups` (`clipmaker backup`, `clipmaker backup --restore <file>`).
+Members-only server: set `CLIPMAKER_AUTH=1` and add accounts with `clipmaker user add <name>` (each user sees only their own videos).
 Full self-hosting guide (requirements, settings, guardrails, backups, troubleshooting): [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md).
 
 ### Option B: Python 3.11+ (Windows PowerShell shown; same on macOS/Linux)

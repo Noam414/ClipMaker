@@ -12,7 +12,7 @@
 {% set n = clips|length %}
 <header class="top">
   <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
-  <nav><a href="/#recent-videos">My videos</a><a class="chip" href="/#brand-kit">Brand kit</a></nav>
+  <nav><a href="/#recent-videos">My videos</a><a class="chip" href="/#brand-kit">Brand kit</a>{% if request.state.user %}<form class="signout" method="post" action="/logout"><button type="submit" title="Signed in as {{ request.state.user }}">Sign out ({{ request.state.user }})</button></form>{% endif %}</nav>
 </header>
 
 <main class="project">

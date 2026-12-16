@@ -37,6 +37,16 @@ class Project(Base):
     clips: Mapped[list[Clip]] = relationship(back_populates="project", order_by="Clip.id")
 
 
+class User(Base):
+    """A login for servers with CLIPMAKER_AUTH=1 (D-052). Passwords are scrypt hashes."""
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Job(Base):
     __tablename__ = "jobs"
 

@@ -60,7 +60,7 @@ mark::after { content: ""; position: absolute; left: -4px; right: -4px; bottom: 
 .or::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dotted var(--line); }
 .or span { background: var(--card); padding: 0 10px; position: relative; }
 .url { display: flex; gap: 8px; }
-input[type=url], select { flex: 1; min-width: 0; border: 2.5px solid var(--ink); border-radius: 99px; padding: 11px 16px; font: 15px var(--font); background: #fff; color: var(--ink); }
+input[type=url], input[type=text], input[type=password], select { flex: 1; min-width: 0; border: 2.5px solid var(--ink); border-radius: 99px; padding: 11px 16px; font: 15px var(--font); background: #fff; color: var(--ink); }
 .tick { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-top: 12px; color: var(--muted); }
 input[type=checkbox], input[type=radio] { accent-color: var(--tomato-deep); }
 
@@ -182,3 +182,12 @@ form.edit .status.err { color: var(--bad); }
   .badge { width: 52px; height: 52px; font-size: 18px; top: -10px; right: -8px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Sign-in page (CLIPMAKER_AUTH, D-052) */
+.login { max-width: 420px; margin: 24px auto 64px; padding: 0 16px; }
+.login-card { display: flex; flex-direction: column; }
+.login-card h1 { margin: 0 0 6px; }
+.login-card input { flex: none; width: 100%; box-sizing: border-box; }
+.login-card .btn { margin-top: 12px; }
+.signout { display: inline; margin: 0; }
+.signout button { background: none; border: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; padding: 0; }

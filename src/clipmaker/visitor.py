@@ -28,7 +28,8 @@ def _flag(name: str) -> bool:
 
 
 def private_mode() -> bool:
-    return _flag("CLIPMAKER_PRIVATE")
+    # With accounts (CLIPMAKER_AUTH, D-052) each user only ever sees their own projects.
+    return _flag("CLIPMAKER_PRIVATE") or _flag("CLIPMAKER_AUTH")
 
 
 def daily_limit() -> int:
