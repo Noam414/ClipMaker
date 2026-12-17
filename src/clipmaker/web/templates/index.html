@@ -65,6 +65,7 @@
           <label><input type="radio" name="layout" value="split"><span>Split screen</span></label>
         </div>
       </fieldset>
+      {% if clips_left is not none %}<p class="quota" id="quota">🎟 {{ clips_left }} of {{ clips_daily }} free clips left today</p>{% endif %}
       <div class="toggles">
         <label class="pill-check"><input type="checkbox" id="emoji"><span>😄 Emoji</span></label>
         <label class="pill-check"><input type="checkbox" id="use_brand"><span>🎨 My brand kit</span></label>

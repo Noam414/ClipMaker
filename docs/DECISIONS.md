@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-054: Free plan counts clips, not videos (2026-12-17)
+- Decision: new `CLIPMAKER_DAILY_CLIPS=N` (0 = off; the Oracle kit sets 5, the owner's "Free: about 5 clips per day", M9). At submit the server counts the visitor's (cookie or IP, or the signed-in user) clips from projects of the last 24 h, plus what queued/running jobs still hold (their `clip_cap` minus clips already rendered). Nothing left → 429; otherwise the job gets `clip_cap` = clips left, and the pipeline makes `min(auto count, clip_cap)` clips. A failed job or one that made fewer clips gives the rest back when it ends. The home page shows "N of 5 free clips left today". `CLIPMAKER_DAILY_LIMIT` (videos) stays as a separate guard against CPU abuse; the kit keeps both at 5. Re-renders of edited clips don't count (they make no new clips; D-031 caps them per project). No migration: the cap lives in `Job.options`.
+- Alternatives considered: change the meaning of `CLIPMAKER_DAILY_LIMIT` (silent behaviour change for anyone who set it); count clips only after jobs finish (two parallel uploads could both make 5); reject a video unless all its clips fit (worse: a visitor with 2 left gets nothing).
+- Why: matches the owner's plan structure and keeps paid tiers simple later (a per-tier number instead of a flag).
+- How to reverse: unset `CLIPMAKER_DAILY_CLIPS`; `clip_cap` in old jobs' options is then ignored by the limit, and the pipeline only uses it as an upper bound.
+
 ## D-053: Admins and an account page, users part 2 (2026-12-16)
 - Decision: `users.is_admin` (migration 0004). `clipmaker user add --admin` or `clipmaker user admin <name> [--off]` makes an admin. `/account` (signed-in users only; 404 when sign-in is off) lets everyone change their own password (current password required; the new cookie keeps this browser signed in, every other browser of that user is signed out because sessions are bound to the password hash). Admins also see the user list there and can add users (with an optional admin tick) and remove anyone but themselves; non-admins get 403 on those POSTs. Plain HTML forms, no JavaScript; protection against cross-site form posts comes from the SameSite=Lax session cookie.
 - Alternatives considered: a JSON API plus a JS page (more code, same result); separate `/admin` pages (one page is enough for a handful of users); CSRF tokens on each form (Lax cookies already block cross-site POSTs in current browsers; add tokens if an older-browser audience appears).

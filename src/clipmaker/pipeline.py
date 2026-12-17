@@ -29,6 +29,7 @@ def render_workers(n_clips: int) -> int:
 
 def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | None = None,
                  transcribe: bool = True, max_clips: int | None = None,
+                 clip_cap: int | None = None,
                  render: bool = True, captions: bool = True,
                  remove_dead_air: bool = True, reframe: bool = True,
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
@@ -97,6 +98,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
             # duration of the speech span when the container reports none (e.g. bare audio)
             span = info.duration or (sentences[-1].end if sentences else 0.0)
             max_clips = auto_max_clips(span)
+        if clip_cap and clip_cap > 0:  # the visitor's clips left today (D-054)
+            max_clips = min(max_clips, clip_cap)
         result["max_clips"] = max_clips
         for n, c in enumerate(select_clips(candidates, max_clips=max_clips), 1):
             result["clips"].append({

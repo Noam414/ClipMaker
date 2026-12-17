@@ -157,19 +157,52 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             raise HTTPException(404, "no such project")
         return p
 
-    def _check_limit(request: Request) -> None:
-        limit = vis.daily_limit()
-        if limit <= 0:
-            return
-        since = utcnow() - timedelta(hours=24)
+    def _who(request: Request):
         who = Project.owner == request.state.visitor
         ip = _ip(request)
         if ip and request.state.user is None:  # signed-in users may share an office IP
             who = who | (Project.client_ip == ip)
+        return who
+
+    def _clips_used(s, who, since) -> int:
+        """Clips made in the last 24 h, plus the share still held by queued or running jobs
+        (each job may make up to its `clip_cap`; once it finishes only its real clips count)."""
+        pids = select(Project.id).where(Project.created_at >= since, who)
+        used = s.scalar(select(func.count()).select_from(Clip).where(Clip.project_id.in_(pids))) or 0
+        for job in s.scalars(select(Job).where(Job.project_id.in_(pids), Job.status.in_(("queued", "running")))):
+            cap = int((job.options or {}).get("clip_cap") or 0)
+            if cap:
+                made = s.scalar(select(func.count()).select_from(Clip).where(Clip.job_id == job.id)) or 0
+                used += max(0, cap - made)
+        return used
+
+    def _clips_left(request: Request) -> int | None:
+        """Clips this visitor may still make today, or None when there is no clip limit."""
+        limit = vis.daily_clips()
+        if limit <= 0:
+            return None
         with Session() as s:
-            used = s.scalar(select(func.count()).select_from(Project).where(Project.created_at >= since, who))
-        if used >= limit:
-            raise HTTPException(429, f"You've reached today's limit of {limit} videos. Please come back tomorrow.")
+            return max(0, limit - _clips_used(s, _who(request), utcnow() - timedelta(hours=24)))
+
+    def _check_limit(request: Request) -> dict:
+        """Raises 429 when a daily limit is used up; else the options that cap the new job."""
+        limit = vis.daily_limit()
+        if limit > 0:
+            since = utcnow() - timedelta(hours=24)
+            with Session() as s:
+                used = s.scalar(select(func.count()).select_from(Project).where(
+                    Project.created_at >= since, _who(request)))
+            if used >= limit:
+                raise HTTPException(429, f"You've reached today's limit of {limit} videos. "
+                                         "Please come back tomorrow.")
+        left = _clips_left(request)
+        if left is None:
+            return {}
+        if left <= 0:
+            raise HTTPException(429, f"You've used today's {vis.daily_clips()} free clips. If a video is "
+                                     "still being processed, its unused clips come back when it finishes. "
+                                     "Otherwise, please come back tomorrow.")
+        return {"clip_cap": left}
 
     def _need_room() -> None:
         if not has_room(engine, settings.data_dir):
@@ -258,7 +291,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         ext = Path(name).suffix.lower()
         if ext not in VIDEO_EXTS:
             raise HTTPException(400, f"unsupported file type {ext or '(none)'}; use one of {sorted(VIDEO_EXTS)}")
-        _check_limit(request)
+        cap = _check_limit(request)
         _need_room()
         with Session() as s:
             project = Project(name=Path(name).stem, source_file=f"source{ext}",
@@ -280,8 +313,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                         s.commit()
                     raise HTTPException(413, "file too large")
                 out.write(chunk)
-        job = enqueue(engine, pid, {**layout_opts, **_brand_opts(kit, pid)})
-        return {"project_id": pid, "job_id": job.id, "name": Path(name).stem, "bytes": size}
+        job = enqueue(engine, pid, {**layout_opts, **_brand_opts(kit, pid), **cap})
+        return {"project_id": pid, "job_id": job.id, "name": Path(name).stem, "bytes": size, **cap}
 
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
@@ -296,7 +329,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         url = url.strip()
         if not is_url(url):
             raise HTTPException(400, "Paste a link that starts with http:// or https://.")
-        _check_limit(request)
+        cap = _check_limit(request)
         _need_room()
         who = {"owner": request.state.visitor, "client_ip": _ip(request)}
         platform = platform_of(url)
@@ -314,8 +347,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 pid = project.id
             project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
             job = enqueue(engine, pid, {"source_url": url, "rights_confirmed": True, **layout_opts,
-                                        **_brand_opts(kit, pid)})
-            return {"project_id": pid, "job_id": job.id, "name": f"{platform.title()} video"}
+                                        **_brand_opts(kit, pid), **cap})
+            return {"project_id": pid, "job_id": job.id, "name": f"{platform.title()} video", **cap}
         try:
             check_url(url)  # fail fast; the download re-checks every redirect
         except FetchError as exc:
@@ -333,8 +366,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             s.commit()
             pid = project.id
         project_dir(settings.data_dir, pid).mkdir(parents=True, exist_ok=True)
-        job = enqueue(engine, pid, {"source_url": url, **layout_opts, **_brand_opts(kit, pid)})
-        return {"project_id": pid, "job_id": job.id, "name": Path(name).stem}
+        job = enqueue(engine, pid, {"source_url": url, **layout_opts, **_brand_opts(kit, pid), **cap})
+        return {"project_id": pid, "job_id": job.id, "name": Path(name).stem, **cap}
 
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: int, request: Request) -> dict:
@@ -572,6 +605,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             recent = [{"id": p.id, "name": p.name, "status": main_job(p).status if main_job(p) else "-",
                        "clips": len(p.clips)} for p in projects]
         return TEMPLATES.TemplateResponse(request, "index.html", {"version": __version__, "recent": recent,
-                                                                "accurate_available": refine_available()})
+                                                                "accurate_available": refine_available(),
+                                                                "clips_left": _clips_left(request),
+                                                                "clips_daily": vis.daily_clips()})
 
     return app

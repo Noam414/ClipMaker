@@ -8,6 +8,9 @@ visitor and the client IP that created them, which gives:
   where one person uses the app and sees everything, as before.
 - `CLIPMAKER_DAILY_LIMIT=N` (0 = off; the kit sets 5): at most N new videos per visitor
   **or** IP in 24 hours (the IP part still counts when cookies are cleared).
+- `CLIPMAKER_DAILY_CLIPS=N` (0 = off; the kit sets 5, owner decision 2026-12-03, D-054): at
+  most N *clips* per visitor or IP in 24 hours. A new job may make only the clips still left
+  today, and a queued or running job holds its share until it finishes.
 
 The signing key is `CLIPMAKER_SECRET_KEY`, or a random key kept in `<data>/secret_key`.
 """
@@ -34,6 +37,10 @@ def private_mode() -> bool:
 
 def daily_limit() -> int:
     return int(os.environ.get("CLIPMAKER_DAILY_LIMIT", "0") or 0)
+
+
+def daily_clips() -> int:
+    return int(os.environ.get("CLIPMAKER_DAILY_CLIPS", "0") or 0)
 
 
 def secret_key(data_dir: Path) -> bytes:
