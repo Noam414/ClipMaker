@@ -33,7 +33,8 @@ re-checks open items every night and moves resolved ones to the bottom.
 ### H-004: (Optional) Anthropic API key for LLM clip ranking
 - **Why:** ClipMaker can re-rank its top candidate clips with an LLM (`clipmaker/llm_scoring.py`). It is off by default and the heuristic ranking works without it. When on, clip transcripts are sent to Anthropic's API, which costs a little per video.
 - **Steps:** create a key at console.anthropic.com, then locally put `CLIPMAKER_LLM_SCORING=1` and `ANTHROPIC_API_KEY=...` in `.env`. For the nightly eval, add `ANTHROPIC_API_KEY` as an environment variable/secret of the cloud environment **and** allow `api.anthropic.com` in its network settings; tell the agent in `NEEDS_HUMAN.md` that it's there.
-- **Agent check:** `ANTHROPIC_API_KEY` is set in the environment.
+- **Also possible (D-055, for the future Basic plan):** a Google Gemini key (aistudio.google.com → `GEMINI_API_KEY`, host `generativelanguage.googleapis.com`) or an xAI key (console.x.ai → `XAI_API_KEY`, host `api.x.ai`), with `CLIPMAKER_LLM_PROVIDER=google` or `xai`. With two keys the agent can build the eval that compares the providers' picks (M9).
+- **Agent check:** `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `XAI_API_KEY` is set in the environment.
 
 ### H-007: (When the server is up) Help ClipMaker past YouTube's "confirm you're not a bot" (D-019)
 - **Why:** YouTube often blocks downloads from cloud servers like the Oracle one. ClipMaker can use three helpers; the first is free and needs no account, the other two need you.

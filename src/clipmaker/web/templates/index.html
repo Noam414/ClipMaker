@@ -65,7 +65,6 @@
           <label><input type="radio" name="layout" value="split"><span>Split screen</span></label>
         </div>
       </fieldset>
-      {% if clips_left is not none %}<p class="quota" id="quota">🎟 {{ clips_left }} of {{ clips_daily }} free clips left today</p>{% endif %}
       <div class="toggles">
         <label class="pill-check"><input type="checkbox" id="emoji"><span>😄 Emoji</span></label>
         <label class="pill-check"><input type="checkbox" id="use_brand"><span>🎨 My brand kit</span></label>
@@ -96,6 +95,7 @@
     <li class="card step-3">
       <h2><span class="num">3</span> Get your clips</h2>
       <button class="btn big" id="go" type="submit" form="upload">Make my clips ✨</button>
+      {% if clips_left is not none %}<p class="quota" id="quota">{{ clips_left }} of {{ clips_daily }} free clips left today</p>{% endif %}
       <p class="small">Clips show up one by one as soon as they're ready.</p>
       <section class="progress" id="status" hidden aria-live="polite">
         <div class="ptop"><strong id="label">Uploading…</strong><span id="pct"></span></div>

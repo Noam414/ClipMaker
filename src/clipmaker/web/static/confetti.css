@@ -199,4 +199,4 @@ form.edit .status.err { color: var(--bad); }
 .add-user { display: flex; flex-direction: column; }
 .add-user h3 { margin: 14px 0 0; }
 .add-user .tick { margin-top: 12px; }
-.quota { margin: 4px 0 0; font-weight: 700; color: var(--ink); }
+.quota { margin: 12px 0 0; font-weight: 700; color: var(--ink); text-align: center; }
