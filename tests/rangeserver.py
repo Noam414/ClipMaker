@@ -67,9 +67,16 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
                 chunk = source.read(64 * 1024 if remaining is None else min(64 * 1024, remaining))
                 if not chunk:
                     break
-                outputfile.write(chunk)
+                # Count before writing: the client may check the stats as soon
+                # as it has the bytes, before this thread runs again.
                 if self.stats is not None:
                     self.stats["bytes"] += len(chunk)
+                try:
+                    outputfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    if self.stats is not None:
+                        self.stats["bytes"] -= len(chunk)
+                    raise
                 if remaining is not None:
                     remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
