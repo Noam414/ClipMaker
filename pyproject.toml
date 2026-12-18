@@ -19,6 +19,7 @@ dependencies = [
     "opencv-python-headless>=4.8",
     "sherpa-onnx>=1.10",
     "yt-dlp>=2026.10.26",  # YouTube/Twitch links (D-014, D-019); Unlicense
+    "cryptography>=42",  # encrypted social-account tokens (D-056); Apache-2.0 OR BSD-3-Clause
 ]
 
 [project.optional-dependencies]

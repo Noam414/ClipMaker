@@ -45,6 +45,14 @@ re-checks open items every night and moves resolved ones to the bottom.
 - **Check:** on the server, `clipmaker platform-check` should print no `problem:` lines.
 - **Agent check:** this section says which steps were done.
 
+### H-009: (Later, after H-002) Developer apps for posting to YouTube and TikTok (M8, D-014, D-056)
+- **Why:** to let users connect their channels and post clips, ClipMaker needs its own registered apps. The encrypted token storage and the Disconnect button are ready; "Connect" stays disabled until these exist.
+- **When:** not now — after the server is live (H-002), since both need a public HTTPS address for the OAuth redirect.
+- **Steps (YouTube, ~30 min + Google review):** console.cloud.google.com → new project → enable "YouTube Data API v3" → OAuth consent screen (External; scope `youtube.upload`) → Credentials → OAuth client ID (Web), redirect URI `https://<site>/account/connections/youtube/callback`. Put the client ID and secret in the server's `deploy/oracle/.env` as `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` (never in git). Until Google verifies the app, only test users you list can connect, and uploads may be private.
+- **Steps (TikTok):** developers.tiktok.com → create an app → add "Login Kit" and "Content Posting API", same redirect URI pattern with `tiktok`. Put `TIKTOK_CLIENT_KEY` / `TIKTOK_CLIENT_SECRET` in the server's `.env`. Until TikTok's audit passes, posts are private-only.
+- **Optional now:** set `CLIPMAKER_TOKEN_KEY` on the server to a key from `clipmaker connections new-key`, so the tokens don't depend on the site's secret key.
+- **Agent check:** `YOUTUBE_CLIENT_ID` or `TIKTOK_CLIENT_KEY` is mentioned here as set on the server.
+
 ## Resolved
 
 ### H-001: (Optional) Allow Hugging Face in the cloud environment — resolved 2026-12-09

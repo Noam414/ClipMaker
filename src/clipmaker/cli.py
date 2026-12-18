@@ -142,6 +142,33 @@ def _user(argv: list[str]) -> int:
     return 0
 
 
+def _connections(argv: list[str]) -> int:
+    from clipmaker import connections
+    from clipmaker.config import get_settings
+    from clipmaker.db import make_engine
+    from clipmaker.store import init_db
+
+    parser = argparse.ArgumentParser(prog="clipmaker connections",
+                                     description="Encrypted social-account tokens (D-056).")
+    parser.add_argument("action", choices=["new-key", "rotate"],
+                        help="new-key: print a key for CLIPMAKER_TOKEN_KEY; rotate: re-encrypt "
+                             "stored tokens with the first key in CLIPMAKER_TOKEN_KEY")
+    args = parser.parse_args(argv)
+    if args.action == "new-key":
+        print(connections.new_key())
+        return 0
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    init_db(engine)
+    try:
+        done, bad = connections.rotate(engine, connections.fernet(settings.data_dir))
+    except ValueError as exc:
+        print(f"clipmaker connections: {exc}", file=sys.stderr)
+        return 1
+    print(f"re-encrypted {done} connection(s)" + (f"; {bad} unreadable (reconnect needed)" if bad else ""))
+    return 0
+
+
 def _probe(argv: list[str]) -> int:
     from clipmaker.media import probe
 
@@ -274,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
         return _backup(argv[1:])
     if argv and argv[0] == "user":
         return _user(argv[1:])
+    if argv and argv[0] == "connections":
+        return _connections(argv[1:])
     if argv and argv[0] in ("--version", "-V"):
         print(__version__)
         return 0

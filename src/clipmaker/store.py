@@ -1,4 +1,4 @@
-"""Database models (projects, jobs, clips) and schema setup through Alembic migrations.
+"""Database models (projects, jobs, clips, users, connections) and schema setup through Alembic migrations.
 
 The schema is owned by the migrations in `clipmaker/migrations/versions`; `init_db` upgrades
 the database behind DATABASE_URL to the latest revision (SQLite by default, Postgres works).
@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -46,6 +46,20 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)  # manages users in /account (D-053)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Connection(Base):
+    """A user's connected social account (M8, D-056). `tokens` is Fernet-encrypted JSON."""
+    __tablename__ = "connections"
+    __table_args__ = (UniqueConstraint("owner", "platform", name="uq_connections_owner_platform"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64), index=True)  # accounts.owner_id(user)
+    platform: Mapped[str] = mapped_column(String(32))  # youtube | tiktok
+    account: Mapped[str] = mapped_column(String(255), default="")  # channel/user name to show
+    tokens: Mapped[str] = mapped_column(Text)  # never stored in clear text
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class Job(Base):

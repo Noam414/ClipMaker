@@ -105,6 +105,10 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     from clipmaker import accounts as acc
 
+    from clipmaker import connections as conn
+
+    cipher = conn.fernet(settings.data_dir)  # social-account tokens at rest (D-056)
+    app.state.token_cipher = cipher
     throttle = acc.LoginThrottle()
     app.state.login_throttle = throttle
     open_paths = ("/login", "/logout", "/api/health")
@@ -539,7 +543,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 users = [{"name": u.username, "admin": u.is_admin, "since": u.created_at.date().isoformat()}
                          for u in s.scalars(select(User).order_by(User.username))]
         return TEMPLATES.TemplateResponse(request, "account.html", {
-            "users": users, "message": message, "error": error, "min_password": acc.MIN_PASSWORD},
+            "users": users, "message": message, "error": error, "min_password": acc.MIN_PASSWORD,
+            "connections": conn.statuses(engine, cipher, request.state.visitor)},
             status_code=status_code)
 
     @app.get("/account", response_class=HTMLResponse)
@@ -568,6 +573,16 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         response.set_cookie(acc.COOKIE, fresh, max_age=int(acc.session_days() * 86400), httponly=True,
                             samesite="lax", secure=request.url.scheme == "https")
         return response
+
+    @app.post("/account/connections/{platform}/disconnect", response_class=HTMLResponse)
+    def disconnect_platform(request: Request, platform: str):
+        _signed_in(request)
+        if platform not in conn.PLATFORMS:
+            raise HTTPException(404, "unknown platform")
+        removed = conn.disconnect(engine, request.state.visitor, platform)
+        label = conn.PLATFORMS[platform]["label"]
+        return _account_page(request, message=f"Disconnected {label}. ClipMaker no longer keeps its keys."
+                             if removed else f"{label} was not connected.")
 
     def _need_admin(request: Request) -> None:
         _signed_in(request)

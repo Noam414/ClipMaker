@@ -144,7 +144,8 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [ ] User accounts (builds on M6 "basic auth and multiple users")
 - [ ] Connect a YouTube account (Google OAuth, YouTube Data API) and upload a clip as a Short, with title, description and privacy setting
 - [ ] Connect a TikTok account (TikTok Content Posting API) and post a clip
-- [ ] Tokens stored encrypted, disconnect button, per-platform quota handling
+- [x] Tokens stored encrypted, disconnect button, part 1 (D-056): `connections` table with Fernet-encrypted tokens, key rotation CLI, "Connected accounts" on the Account page with Disconnect, tokens deleted with the user
+- [ ] Per-platform quota handling, part 2 (with the first real posting code): count posts per user/app per day against `connections.PLATFORMS` limits, refresh expired access tokens, revoke at the platform on disconnect
 - [ ] NEEDS_HUMAN: developer apps, OAuth consent screen, and the platforms' app reviews/audits (until approved, posts may be private-only or limited to test users)
 
 ## M9: Subscriptions and automation (later, after M8; D-014)

@@ -187,6 +187,9 @@ def remove_user(engine, username: str) -> None:
             raise ValueError(f"no user {username!r}")
         s.delete(user)
         s.commit()
+    from clipmaker import connections
+
+    connections.disconnect_all(engine, owner_id(normalize_username(username)))
 
 
 def set_admin(engine, username: str, admin: bool) -> None:
