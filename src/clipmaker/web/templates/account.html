@@ -29,7 +29,7 @@
 
   <section class="card login-card connections" id="connections">
     <h2>Connected accounts</h2>
-    <p class="hint">Post clips straight to your channels. Coming soon: connecting needs ClipMaker's own YouTube and TikTok apps, which are still being set up.</p>
+    <p class="hint">Post clips straight to your channels.{% if not connections|selectattr("can_connect")|list %} Coming soon: connecting needs ClipMaker's own YouTube and TikTok apps, which are still being set up.{% endif %}</p>
     <ul class="user-list">
       {% for c in connections %}
       <li data-platform="{{ c.platform }}"><span><strong>{{ c.label }}</strong>
@@ -37,6 +37,7 @@
         {% elif c.connected %}<span class="chip">connected</span> <span class="hint">{{ c.account }} · since {{ c.since }}</span>
         {% else %}<span class="hint">{{ c.what }}</span>{% endif %}</span>
         {% if c.connected %}<form method="post" action="/account/connections/{{ c.platform }}/disconnect" onsubmit="return confirm('Disconnect {{ c.label }}?')"><button class="btn white small" type="submit">Disconnect</button></form>
+        {% elif c.can_connect %}<a class="btn white small" href="/account/connections/{{ c.platform }}/connect">Connect</a>
         {% else %}<button class="btn white small" type="button" disabled title="Coming soon">Connect</button>{% endif %}</li>
       {% endfor %}
     </ul>

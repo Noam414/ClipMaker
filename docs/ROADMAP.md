@@ -142,7 +142,8 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 
 ## M8: Publish to social accounts (later, after M7; D-014)
 - [ ] User accounts (builds on M6 "basic auth and multiple users")
-- [ ] Connect a YouTube account (Google OAuth, YouTube Data API) and upload a clip as a Short, with title, description and privacy setting
+- [x] Connect a YouTube account, part 1 (D-057): Google OAuth with PKCE and state cookie, channel name, encrypted tokens, revoke on disconnect; on when `YOUTUBE_CLIENT_ID`/`SECRET` are set (H-009)
+- [ ] Connect a YouTube account, part 2: upload a clip as a Short (YouTube Data API resumable upload), with title, description and privacy setting; refresh expired access tokens
 - [ ] Connect a TikTok account (TikTok Content Posting API) and post a clip
 - [x] Tokens stored encrypted, disconnect button, part 1 (D-056): `connections` table with Fernet-encrypted tokens, key rotation CLI, "Connected accounts" on the Account page with Disconnect, tokens deleted with the user
 - [ ] Per-platform quota handling, part 2 (with the first real posting code): count posts per user/app per day against `connections.PLATFORMS` limits, refresh expired access tokens, revoke at the platform on disconnect

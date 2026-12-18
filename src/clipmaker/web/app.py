@@ -579,10 +579,55 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         _signed_in(request)
         if platform not in conn.PLATFORMS:
             raise HTTPException(404, "unknown platform")
+        from clipmaker import oauth
+
+        stored = conn.tokens(engine, cipher, request.state.visitor, platform)
+        oauth.revoke(platform, stored)
         removed = conn.disconnect(engine, request.state.visitor, platform)
         label = conn.PLATFORMS[platform]["label"]
         return _account_page(request, message=f"Disconnected {label}. ClipMaker no longer keeps its keys."
                              if removed else f"{label} was not connected.")
+
+    @app.get("/account/connections/{platform}/connect")
+    def connect_platform(request: Request, platform: str):
+        from clipmaker import oauth
+
+        _signed_in(request)
+        if platform not in conn.PLATFORMS or not oauth.configured(platform):
+            raise HTTPException(404, "Connecting this platform is not set up on this server.")
+        state, verifier = oauth.new_state()
+        response = RedirectResponse(oauth.authorize_url(platform, str(request.base_url), state, verifier),
+                                    status_code=303)
+        response.set_cookie(oauth.STATE_COOKIE, oauth.pack_cookie(state, verifier), max_age=oauth.STATE_MAX_AGE,
+                            httponly=True, samesite="lax", secure=request.url.scheme == "https",
+                            path=f"/account/connections/{platform}/")
+        return response
+
+    @app.get("/account/connections/{platform}/callback", response_class=HTMLResponse)
+    def connect_callback(request: Request, platform: str, code: str = "", state: str = "", error: str = ""):
+        from clipmaker import oauth
+
+        _signed_in(request)
+        if platform not in conn.PLATFORMS or not oauth.configured(platform):
+            raise HTTPException(404, "Connecting this platform is not set up on this server.")
+        label = conn.PLATFORMS[platform]["label"]
+        saved = oauth.unpack_cookie(request.cookies.get(oauth.STATE_COOKIE))
+        if error:
+            response = _account_page(request, error=f"{label} was not connected (you cancelled or it refused).",
+                                     status_code=400)
+        elif saved is None or not state or not secrets.compare_digest(saved[0], state) or not code:
+            response = _account_page(request, error=f"Connecting {label} expired. Please try again.",
+                                     status_code=400)
+        else:
+            try:
+                account, tokens = oauth.finish(platform, str(request.base_url), code, saved[1])
+            except oauth.OAuthError as exc:
+                response = _account_page(request, error=f"Connecting {label} failed: {exc}.", status_code=502)
+            else:
+                conn.save(engine, cipher, request.state.visitor, platform, account, tokens)
+                response = _account_page(request, message=f"Connected {label}: {account}.")
+        response.delete_cookie(oauth.STATE_COOKIE, path=f"/account/connections/{platform}/")
+        return response
 
     def _need_admin(request: Request) -> None:
         _signed_in(request)

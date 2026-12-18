@@ -79,3 +79,97 @@ def test_disconnect_needs_sign_in(tmp_path, monkeypatch):
     app, _ = _app(tmp_path, monkeypatch)
     r = TestClient(app).post("/account/connections/youtube/disconnect", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
+
+
+# --- YouTube OAuth connect flow (D-057), against a fake Google ---------------------------------
+import urllib.parse  # noqa: E402
+
+from clipmaker import oauth  # noqa: E402
+
+
+def _fake_google(monkeypatch, scope="https://www.googleapis.com/auth/youtube.upload "
+                                   "https://www.googleapis.com/auth/youtube.readonly", channels=True):
+    calls = []
+
+    def post_form(url, form):
+        calls.append((url, dict(form)))
+        if url == oauth.GOOGLE_REVOKE:
+            return {}
+        return {"access_token": "ya29.live", "refresh_token": "1//refresh", "expires_in": 3599,
+                "scope": scope, "token_type": "Bearer"}
+
+    def get_json(url, token):
+        calls.append((url, token))
+        return {"items": [{"id": "UC123", "snippet": {"title": "Noam Talks"}}]} if channels else {"items": []}
+
+    monkeypatch.setattr(oauth, "_post_form", post_form)
+    monkeypatch.setattr(oauth, "_get_json", get_json)
+    return calls
+
+
+def _yt_env(monkeypatch):
+    monkeypatch.delenv("CLIPMAKER_TOKEN_KEY", raising=False)
+    monkeypatch.delenv("CLIPMAKER_PUBLIC_URL", raising=False)
+    monkeypatch.setenv("CLIPMAKER_DOMAIN", "clips.example.org")
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "cid.apps.googleusercontent.com")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "csecret")
+
+
+def test_youtube_connect_flow_stores_encrypted_tokens_and_disconnect_revokes(tmp_path, monkeypatch):
+    _yt_env(monkeypatch)
+    calls = _fake_google(monkeypatch)
+    app, engine = _app(tmp_path, monkeypatch)
+    noam = TestClient(app)
+    _login(noam, "noam")
+    page = noam.get("/account").text
+    assert 'href="/account/connections/youtube/connect"' in page and "still being set up" not in page
+    r = noam.get("/account/connections/youtube/connect", follow_redirects=False)
+    assert r.status_code == 303
+    loc = urllib.parse.urlsplit(r.headers["location"])
+    q = dict(urllib.parse.parse_qsl(loc.query))
+    assert f"{loc.scheme}://{loc.netloc}{loc.path}" == oauth.GOOGLE_AUTH
+    assert q["redirect_uri"] == "https://clips.example.org/account/connections/youtube/callback"
+    assert q["access_type"] == "offline" and q["code_challenge_method"] == "S256" and "youtube.upload" in q["scope"]
+    # A forged callback (wrong state) is refused and stores nothing.
+    bad = noam.get(f"/account/connections/youtube/callback?code=abc&state=forged")
+    assert bad.status_code == 400 and "expired" in bad.text
+    assert conn.tokens(engine, app.state.token_cipher, acc.owner_id("noam"), "youtube") is None
+    # A fresh attempt with the right state connects.
+    r = noam.get("/account/connections/youtube/connect", follow_redirects=False)
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r.headers["location"]).query))["state"]
+    ok = noam.get(f"/account/connections/youtube/callback?code=good-code&state={state}")
+    assert ok.status_code == 200 and "Connected YouTube: Noam Talks" in ok.text
+    exchange = [form for url, form in calls if url == oauth.GOOGLE_TOKEN][-1]
+    assert exchange["code"] == "good-code" and exchange["code_verifier"] and exchange["client_secret"] == "csecret"
+    stored = conn.tokens(engine, app.state.token_cipher, acc.owner_id("noam"), "youtube")
+    assert stored["refresh_token"] == "1//refresh" and stored["channel_id"] == "UC123"
+    # The state cookie is single use.
+    assert noam.get(f"/account/connections/youtube/callback?code=again&state={state}").status_code == 400
+    # Disconnect revokes at Google, then forgets the tokens.
+    noam.post("/account/connections/youtube/disconnect")
+    assert (oauth.GOOGLE_REVOKE, {"token": "1//refresh"}) in calls
+    assert conn.tokens(engine, app.state.token_cipher, acc.owner_id("noam"), "youtube") is None
+
+
+def test_youtube_connect_errors_and_off_without_credentials(tmp_path, monkeypatch):
+    _yt_env(monkeypatch)
+    _fake_google(monkeypatch, scope="https://www.googleapis.com/auth/youtube.readonly")
+    app, engine = _app(tmp_path, monkeypatch)
+    noam = TestClient(app)
+    _login(noam, "noam")
+
+    def attempt():
+        r = noam.get("/account/connections/youtube/connect", follow_redirects=False)
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r.headers["location"]).query))["state"]
+        return noam.get(f"/account/connections/youtube/callback?code=c&state={state}")
+
+    r = attempt()  # the user unticked the upload permission
+    assert r.status_code == 502 and "permission to upload" in r.text
+    _fake_google(monkeypatch, channels=False)
+    assert "no YouTube channel" in attempt().text
+    assert "you cancelled" in noam.get("/account/connections/youtube/callback?error=access_denied").text
+    assert conn.tokens(engine, app.state.token_cipher, acc.owner_id("noam"), "youtube") is None
+    assert noam.get("/account/connections/tiktok/connect").status_code == 404  # not built yet
+    monkeypatch.delenv("YOUTUBE_CLIENT_SECRET")
+    assert noam.get("/account/connections/youtube/connect").status_code == 404
+    assert "still being set up" in noam.get("/account").text

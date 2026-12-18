@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-057: YouTube connect: Google OAuth web flow with PKCE, standard library only (2026-12-18)
+- Decision: `clipmaker/oauth.py` implements Google's web-server OAuth flow for YouTube: `/account/connections/youtube/connect` redirects to Google with `access_type=offline`, `prompt=consent`, a random `state` (kept with the PKCE verifier in a 10-minute HttpOnly cookie scoped to the callback path) and an S256 code challenge; `/callback` checks the state, exchanges the code, refuses grants without `youtube.upload`, reads the channel name (`youtube.readonly`), and stores the tokens encrypted (D-056). Disconnect first revokes the grant at Google (best effort). Only active when `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` are set (H-009); the redirect URI comes from `CLIPMAKER_PUBLIC_URL`, else `https://<CLIPMAKER_DOMAIN>`, else the request's address. TikTok follows the same shape later.
+- Alternatives considered: `google-auth-oauthlib` / `authlib` (extra dependencies for two POSTs and one GET); state signed into the URL without a cookie (no binding to the browser that started the flow).
+- Why: ready the moment the owner registers the Google app, testable offline with a fake Google, nothing new to install.
+- How to reverse: unset the two variables (the button goes back to "Coming soon"), or delete `oauth.py` and the two routes.
+
 ## D-056: Social-account tokens: Fernet-encrypted rows, signed-in users only (2026-12-18)
 - Decision: M8 part 1 adds a `connections` table (one row per owner + platform: `youtube`, `tiktok`) and `clipmaker/connections.py`. OAuth tokens are stored only as a Fernet token (AES-128-CBC + HMAC-SHA256) from the `cryptography` package (Apache-2.0 OR BSD-3-Clause). The key is `CLIPMAKER_TOKEN_KEY` (Fernet keys, comma-separated, newest first; `clipmaker connections new-key` / `rotate`), or else HMAC-SHA256(secret key, "clipmaker-connections-v1"). A row that can't be decrypted shows "reconnect needed" instead of failing. Disconnect (Account page) deletes the row; removing a user deletes theirs. Connections are tied to signed-in users (`CLIPMAKER_AUTH=1`), not to anonymous visitor cookies. No real OAuth yet (needs the owner's developer apps, H-009); "Connect" is shown disabled.
 - Alternatives considered: AES-GCM by hand (more room for mistakes than Fernet); storing tokens in a separate file or OS keyring (doesn't move with `DATABASE_URL` or backups); tying connections to visitor cookies (a lost cookie orphans live tokens on a public site); hashing (tokens must be read back to post).

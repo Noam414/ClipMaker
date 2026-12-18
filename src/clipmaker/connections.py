@@ -13,8 +13,8 @@ This module is the storage those flows will write into:
   server's secret key (`CLIPMAKER_SECRET_KEY` or `<data>/secret_key`).
 - A row whose tokens can't be decrypted (the key changed) reads as "needs reconnecting"
   instead of crashing; the user disconnects and connects again.
-- Disconnect deletes the row. Once real OAuth exists it will also revoke the token at the
-  platform first (best effort).
+- Disconnect revokes the grant at the platform (best effort, `oauth.revoke`) and deletes the row.
+- Connecting: `oauth.py` (YouTube, D-057).
 """
 from __future__ import annotations
 
@@ -91,6 +91,7 @@ class Status:
     account: str = ""
     since: str = ""
     broken: bool = False  # stored, but the tokens can't be decrypted any more
+    can_connect: bool = False  # the platform's OAuth app is configured on this server
 
 
 def _check_platform(platform: str) -> str:
@@ -132,13 +133,14 @@ def statuses(engine, f: MultiFernet, owner: str) -> list[Status]:
     """One entry per supported platform, for the account page."""
     from sqlalchemy import select
 
+    from clipmaker import oauth
     from clipmaker.store import Connection, session_factory
 
     with session_factory(engine)() as s:
         rows = {r.platform: r for r in s.scalars(select(Connection).where(Connection.owner == owner))}
         out = []
         for name, info in PLATFORMS.items():
-            st = Status(name, info["label"], info["what"])
+            st = Status(name, info["label"], info["what"], can_connect=oauth.configured(name))
             row = rows.get(name)
             if row is not None:
                 st.connected = True
