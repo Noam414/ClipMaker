@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import secrets
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -144,8 +145,49 @@ def finish(platform: str, request_base: str, code: str, verifier: str) -> tuple[
         raise OAuthError("this Google account has no YouTube channel yet")
     name = (items[0].get("snippet") or {}).get("title") or "YouTube channel"
     keep = {k: tok[k] for k in ("access_token", "refresh_token", "expires_in", "scope", "token_type") if k in tok}
+    keep["expires_at"] = int(time.time()) + int(tok.get("expires_in") or 3600)
     keep["channel_id"] = items[0].get("id", "")
     return name, keep
+
+
+REFRESH_MARGIN = 120  # seconds: refresh a little before Google's expiry, an upload takes a while
+
+
+def refresh(platform: str, tokens: dict, now: float | None = None) -> tuple[dict, bool]:
+    """Return (tokens with a usable access token, whether they changed and must be saved again).
+
+    Google access tokens live about an hour; the refresh token from the offline grant gets a
+    new one. Rows saved before `expires_at` existed are refreshed once. A refused refresh
+    (the user revoked ClipMaker in their Google account) raises OAuthError asking to reconnect.
+    """
+    if platform != "youtube":
+        raise OAuthError(f"posting to {platform} is not available yet")
+    now = time.time() if now is None else now
+    if tokens.get("access_token") and float(tokens.get("expires_at") or 0) > now + REFRESH_MARGIN:
+        return tokens, False
+    if not tokens.get("refresh_token"):
+        raise OAuthError("the connection has expired; please disconnect and connect YouTube again")
+    try:
+        tok = _post_form(GOOGLE_TOKEN, {
+            "client_id": os.environ.get("YOUTUBE_CLIENT_ID", "").strip(),
+            "client_secret": os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip(),
+            "refresh_token": tokens["refresh_token"],
+            "grant_type": "refresh_token",
+        })
+    except OAuthError as exc:
+        if "HTTP 400" in str(exc) or "HTTP 401" in str(exc):  # invalid_grant: revoked or expired
+            raise OAuthError("YouTube no longer accepts this connection; please disconnect and "
+                             "connect it again") from exc
+        raise
+    if not tok.get("access_token"):
+        raise OAuthError("the platform sent no access token")
+    fresh = dict(tokens)
+    fresh["access_token"] = tok["access_token"]
+    fresh["expires_in"] = int(tok.get("expires_in") or 3600)
+    fresh["expires_at"] = int(now) + fresh["expires_in"]
+    if tok.get("refresh_token"):  # Google may rotate it
+        fresh["refresh_token"] = tok["refresh_token"]
+    return fresh, True
 
 
 def revoke(platform: str, tokens: dict | None) -> None:
