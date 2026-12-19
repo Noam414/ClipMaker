@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff6ea">
+  <title>Account · ClipMaker</title>
+  <link rel="stylesheet" href="/static/confetti.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+  <nav><a href="/">My videos</a><form class="signout" method="post" action="/logout"><button type="submit">Sign out ({{ request.state.user }})</button></form></nav>
+</header>
+<main class="login account">
+  {% if message %}<p class="note ok" role="status" id="account_message">{{ message }}</p>{% endif %}
+  <p class="err" role="alert" id="account_error">{{ error }}</p>
+
+  <form class="card login-card" method="post" action="/account/password">
+    <h1>Change my password</h1>
+    <label class="label" for="current">Current password</label>
+    <input type="password" id="current" name="current" autocomplete="current-password" required>
+    <label class="label" for="new">New password (at least {{ min_password }} characters)</label>
+    <input type="password" id="new" name="new" autocomplete="new-password" minlength="{{ min_password }}" required>
+    <label class="label" for="again">New password again</label>
+    <input type="password" id="again" name="again" autocomplete="new-password" minlength="{{ min_password }}" required>
+    <button class="btn" type="submit">Change password</button>
+  </form>
+
+  <section class="card login-card connections" id="connections">
+    <h2>Connected accounts</h2>
+    <p class="hint">Post clips straight to your channels.{% if not connections|selectattr("can_connect")|list %} Coming soon: connecting needs ClipMaker's own YouTube and TikTok apps, which are still being set up.{% endif %}</p>
+    <ul class="user-list">
+      {% for c in connections %}
+      <li data-platform="{{ c.platform }}"><span><strong>{{ c.label }}</strong>
+        {% if c.connected and c.broken %}<span class="chip warn">reconnect needed</span>
+        {% elif c.connected %}<span class="chip">connected</span> <span class="hint">{{ c.account }} · since {{ c.since }}</span>
+        {% else %}<span class="hint">{{ c.what }}</span>{% endif %}</span>
+        {% if c.connected %}<form method="post" action="/account/connections/{{ c.platform }}/disconnect" onsubmit="return confirm('Disconnect {{ c.label }}?')"><button class="btn white small" type="submit">Disconnect</button></form>
+        {% elif c.can_connect %}<a class="btn white small" href="/account/connections/{{ c.platform }}/connect">Connect</a>
+        {% else %}<button class="btn white small" type="button" disabled title="Coming soon">Connect</button>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if request.state.is_admin %}
+  <section class="card login-card users">
+    <h2>Users</h2>
+    <ul class="user-list">
+      {% for u in users %}
+      <li><span><strong>{{ u.name }}</strong>{% if u.admin %} <span class="chip">admin</span>{% endif %} <span class="hint">since {{ u.since }}</span></span>
+        {% if u.name != request.state.user %}<form method="post" action="/account/users/{{ u.name }}/delete" onsubmit="return confirm('Remove {{ u.name }}?')"><button class="btn white small" type="submit">Remove</button></form>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/account/users" class="add-user">
+      <h3>Add a user</h3>
+      <label class="label" for="new_username">User name</label>
+      <input type="text" id="new_username" name="username" autocapitalize="none" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,31}" required>
+      <label class="label" for="new_password">Password (at least {{ min_password }} characters)</label>
+      <input type="password" id="new_password" name="password" autocomplete="new-password" minlength="{{ min_password }}" required>
+      <label class="tick"><input type="checkbox" name="admin" value="true"> Admin (can manage users)</label>
+      <button class="btn blue" type="submit">Add user</button>
+    </form>
+  </section>
+  {% endif %}
+</main>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipMaker · Design 1 · Night Studio</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="index.html"><span class="glyph" aria-hidden="true"></span>ClipMaker</a>
+  <nav><a href="#recent">My videos</a><a href="#brand">Brand kit</a><span class="ver">v0.9</span></nav>
+</header>
+
+<main class="home">
+  <section class="hero">
+    <p class="eyebrow">Long video in · short clips out</p>
+    <h1>Cut the best moments.<br><em>Automatically.</em></h1>
+    <p class="lead">ClipMaker listens to your podcast, talk or stream, finds the moments worth sharing,
+      follows the speaker and burns in captions — ready for TikTok, Reels and Shorts.</p>
+  </section>
+
+  <div class="workspace">
+    <section class="source">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true">Upload file</button>
+        <button role="tab" aria-selected="false">Paste link</button>
+      </div>
+      <form class="drop">
+        <div class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="48" height="48"><path d="M24 32V10m0 0-8 8m8-8 8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 30v6a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4v-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </div>
+        <strong>Drop a video here</strong>
+        <span class="muted">MP4, MOV or MKV · up to 60 minutes</span>
+        <label class="btn ghost">Choose file<input type="file" accept="video/*" hidden></label>
+      </form>
+      <form class="link">
+        <label for="url" class="mono-label">or a link — video file, YouTube or Twitch</label>
+        <div class="url-row">
+          <input id="url" type="url" placeholder="https://www.youtube.com/watch?v=…">
+          <button class="btn" type="button">Import</button>
+        </div>
+        <label class="check"><input type="checkbox"> I own this video or have the rights to use it</label>
+      </form>
+
+      <div class="job">
+        <div class="job-head"><span>interview_ep12.mp4</span><span class="mono">62%</span></div>
+        <div class="bar"><div style="width:62%"></div></div>
+        <ol class="stages">
+          <li class="done">Transcribe</li><li class="done">Find moments</li><li class="now">Reframe</li><li>Render</li>
+        </ol>
+        <p class="muted small">Waiting in queue: 0 videos ahead of you · first clip in about 40 s</p>
+      </div>
+    </section>
+
+    <aside class="settings">
+      <h2>Output</h2>
+      <fieldset>
+        <legend>Aspect ratio</legend>
+        <div class="ratios">
+          <label><input type="radio" name="ar" checked><span><i class="r916"></i>9:16</span></label>
+          <label><input type="radio" name="ar"><span><i class="r11"></i>1:1</span></label>
+          <label><input type="radio" name="ar"><span><i class="r169"></i>16:9</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Layout</legend>
+        <div class="seg">
+          <label><input type="radio" name="lay" checked><span>Follow speaker</span></label>
+          <label><input type="radio" name="lay"><span>Split screen</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Caption style</legend>
+        <div class="styles">
+          <label><input type="radio" name="cs" checked><span class="cap bold">so the <b>real</b> trick</span></label>
+          <label><input type="radio" name="cs"><span class="cap box">so the <b>real</b> trick</span></label>
+          <label><input type="radio" name="cs"><span class="cap pop">SO THE <b>REAL</b></span></label>
+          <label><input type="radio" name="cs"><span class="cap basic">so the real trick</span></label>
+        </div>
+      </fieldset>
+      <label class="switch"><input type="checkbox" checked><span></span>Emoji above key words</label>
+      <label class="switch"><input type="checkbox"><span></span>Use my brand kit</label>
+
+      <details class="brand" id="brand">
+        <summary>Brand kit <span class="muted">logo · colours · font</span></summary>
+        <div class="brand-grid">
+          <label>Accent<input type="color" value="#c8ff2e"></label>
+          <label>Text<input type="color" value="#ffffff"></label>
+          <label class="wide">Logo <span class="file">mybrand.png</span></label>
+          <label class="wide">Corner
+            <select><option>Top right</option><option>Top left</option><option>Bottom right</option><option>Bottom left</option></select></label>
+          <label class="wide">Caption font <span class="file">Upload .ttf / .otf</span></label>
+        </div>
+        <button class="btn small" type="button">Save brand kit</button>
+      </details>
+
+      <button class="btn big" type="button">Make clips</button>
+    </aside>
+  </div>
+
+  <section class="recent" id="recent">
+    <h2>My videos</h2>
+    <table>
+      <thead><tr><th>Video</th><th>Status</th><th class="num">Clips</th><th class="num">Deleted in</th></tr></thead>
+      <tbody>
+        <tr><td><a href="project.html">podcast_landscape.mp4</a></td><td><span class="pill ok">done</span></td><td class="num">4</td><td class="num">21 h</td></tr>
+        <tr><td><a href="project.html">two_speakers.mp4</a></td><td><span class="pill ok">done</span></td><td class="num">2</td><td class="num">18 h</td></tr>
+        <tr><td><a href="project.html">interview_ep12.mp4</a></td><td><span class="pill run">rendering</span></td><td class="num">1</td><td class="num">23 h</td></tr>
+        <tr><td><a href="project.html">hebrew_talk.mp4</a></td><td><span class="pill bad">failed</span></td><td class="num">0</td><td class="num">2 h</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+<footer class="foot">ClipMaker · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 1 “Night Studio” mockup</footer>
+</body>
+</html>

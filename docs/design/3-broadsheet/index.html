@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipMaker · Design 3 · Broadsheet</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="mast">
+  <div class="mast-row"><span>No. 0.9</span><span>Thursday edition</span><a href="#recent">Your videos</a></div>
+  <a class="name" href="index.html">ClipMaker</a>
+  <div class="rule"></div>
+</header>
+
+<main class="home">
+  <section class="lede">
+    <h1>Every long conversation hides a few great minutes.</h1>
+    <p class="deck">ClipMaker reads the transcript, chooses the moments that stand on their own, keeps the speaker in the frame and sets the words on screen. You get short, vertical clips — ranked, captioned and ready.</p>
+    <ol class="how">
+      <li><b>Listen.</b> Speech to text, word by word, in English and Hebrew.</li>
+      <li><b>Choose.</b> Hooks, questions, numbers and complete thoughts score highest.</li>
+      <li><b>Frame.</b> The camera follows whoever is talking.</li>
+    </ol>
+  </section>
+
+  <section class="form">
+    <h2>Submit a video</h2>
+    <form class="drop">
+      <span class="kicker">File</span>
+      <p>Drop it on this page, or <label class="u">choose a file<input type="file" hidden accept="video/*"></label>. Up to sixty minutes.</p>
+    </form>
+    <form class="field">
+      <label class="kicker" for="url">Link</label>
+      <input id="url" type="url" placeholder="A video file, YouTube or Twitch address">
+      <label class="tick"><input type="checkbox"> I own this video or have the rights to use it</label>
+    </form>
+
+    <div class="opts">
+      <fieldset><legend class="kicker">Format</legend>
+        <label><input type="radio" name="ar" checked> 9:16 vertical</label>
+        <label><input type="radio" name="ar"> 1:1 square</label>
+        <label><input type="radio" name="ar"> 16:9 landscape</label>
+      </fieldset>
+      <fieldset><legend class="kicker">Captions</legend>
+        <label><input type="radio" name="cs" checked> Bold</label>
+        <label><input type="radio" name="cs"> Box</label>
+        <label><input type="radio" name="cs"> Pop</label>
+        <label><input type="radio" name="cs"> Plain</label>
+      </fieldset>
+      <fieldset><legend class="kicker">Two speakers</legend>
+        <label><input type="radio" name="lay" checked> Follow the speaker</label>
+        <label><input type="radio" name="lay"> Split the screen</label>
+      </fieldset>
+      <fieldset><legend class="kicker">Extras</legend>
+        <label><input type="checkbox" checked> Emoji on key words</label>
+        <label><input type="checkbox"> My brand kit</label>
+      </fieldset>
+    </div>
+    <details class="brand"><summary>Brand kit — logo, colours, caption font</summary>
+      <div class="brand-grid">
+        <label>Accent <input type="color" value="#d7261e"></label>
+        <label>Text <input type="color" value="#ffffff"></label>
+        <label>Logo <span class="u">upload</span></label>
+        <label>Font <span class="u">upload</span></label>
+        <label>Corner <select><option>Top right</option><option>Top left</option><option>Bottom right</option><option>Bottom left</option></select></label>
+      </div>
+      <button class="btn line" type="button">Save brand kit</button>
+    </details>
+    <button class="btn" type="button">Make clips →</button>
+
+    <div class="status">
+      <span class="kicker">In progress</span>
+      <p><b>interview_ep12.mp4</b> — reframing, 62 per cent. The first clip will appear in about forty seconds.</p>
+      <div class="line-bar"><div style="width:62%"></div></div>
+    </div>
+  </section>
+</main>
+
+<section class="recent" id="recent">
+  <h2>Your videos</h2>
+  <ul>
+    <li><a href="project.html">podcast_landscape.mp4</a><span>Four clips</span><span>deleted in 21 h</span></li>
+    <li><a href="project.html">two_speakers.mp4</a><span>Two clips</span><span>deleted in 18 h</span></li>
+    <li><a href="project.html">interview_ep12.mp4</a><span>Rendering</span><span>deleted in 23 h</span></li>
+    <li><a href="project.html">hebrew_talk.mp4</a><span class="red">Failed</span><span>deleted in 2 h</span></li>
+  </ul>
+</section>
+<footer class="foot">ClipMaker. Colour emoji: Twemoji graphics, CC-BY 4.0. Design 3 “Broadsheet” mockup.</footer>
+</body>
+</html>

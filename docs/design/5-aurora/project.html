@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project · ClipMaker · Design 5 · Aurora</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"><i class="a"></i><i class="b"></i><i class="c"></i></div>
+<div class="app">
+  <aside class="rail">
+    <a class="logo" href="index.html" aria-label="ClipMaker home"><span></span></a>
+    <a href="index.html" title="New"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>
+    <a class="on" href="index.html#recent" title="My videos"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></a>
+    <a href="index.html#kit" title="Brand kit"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1.3"/><circle cx="14" cy="9" r="1.3"/><circle cx="15.5" cy="13.5" r="1.3"/></svg></a>
+  </aside>
+
+  <main class="project">
+    <div class="p-top">
+      <div>
+        <a class="back" href="index.html">← My videos</a>
+        <h1 data-p="name"></h1>
+        <p><span data-p="count"></span> clips · best first · 9:16 · deleted in about 21 h</p>
+      </div>
+      <a class="btn" href="#">Download all (.zip)</a>
+    </div>
+
+    <div class="stage">
+      <section class="glass player">
+        <div class="poster" data-c1-poster><div class="play" aria-hidden="true"></div></div>
+        <h2 dir="auto" data-c1="title"></h2>
+        <p class="meta">Score <b data-c1="score"></b> · <span data-c1="dur"></span> · from <span data-c1="at"></span></p>
+        <div class="acts"><a class="btn" href="#">Download</a><a class="btn soft" href="#">Share link</a></div>
+      </section>
+
+      <div class="side">
+        <section class="glass list">
+          <h3>All clips</h3>
+          <div id="cards"></div>
+        </section>
+        <section class="glass edit" aria-label="Edit clip">
+          <h3>Edit captions / trim</h3>
+          <label class="full">Caption text<textarea dir="auto" data-p-value="text"></textarea></label>
+          <label class="full">Title<input dir="auto" data-p-value="title"></label>
+          <label>Start (s)<input data-p-value="start"></label>
+          <label>End (s)<input data-p-value="end"></label>
+          <div class="full"><button class="btn" type="button">Re-render clip</button></div>
+        </section>
+      </div>
+    </div>
+    <footer class="foot">ClipMaker · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 5 “Aurora” mockup</footer>
+  </main>
+</div>
+
+<template id="card">
+  <a class="item" href="#">
+    <div class="poster" data-poster></div>
+    <div><b dir="auto" data-f="title"></b><span><span data-f="dur"></span> · from <span data-f="at"></span></span></div>
+    <div class="sc" data-score><span data-f="score"></span></div>
+  </a>
+</template>
+<script src="../assets/data.js"></script>
+<script src="../assets/render.js"></script>
+</body>
+</html>

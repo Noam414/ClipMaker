@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipMaker · Design 2 · Confetti</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="index.html"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+  <nav><a href="#recent">My videos</a><a class="chip" href="#look">Brand kit</a></nav>
+</header>
+
+<main class="home">
+  <section class="hero">
+    <span class="sticker s1" aria-hidden="true">9:16!</span>
+    <span class="sticker s2" aria-hidden="true">captions ✓</span>
+    <h1>Your long video,<br>now in <mark>bite-size</mark> clips.</h1>
+    <p class="lead">Drop in a podcast, talk or stream. We find the good bits, keep the speaker in frame and add bouncy captions.</p>
+  </section>
+
+  <ol class="steps">
+    <li class="card step-1">
+      <h2><span class="num">1</span> Bring your video</h2>
+      <form class="drop">
+        <div class="drop-art" aria-hidden="true">🎬</div>
+        <strong>Drag it here</strong>
+        <span>or <label class="link-btn">pick a file<input type="file" accept="video/*" hidden></label> · up to 60 min</span>
+      </form>
+      <div class="or"><span>or paste a link</span></div>
+      <form class="url">
+        <input type="url" placeholder="YouTube, Twitch or a video file link">
+        <button class="btn blue" type="button">Grab it</button>
+      </form>
+      <label class="tick"><input type="checkbox"> It's mine, or I have the rights to use it</label>
+    </li>
+
+    <li class="card step-2" id="look">
+      <h2><span class="num">2</span> Pick the look</h2>
+      <p class="label">Shape</p>
+      <div class="choices">
+        <label><input type="radio" name="ar" checked><span><i class="shape tall"></i>Tall</span></label>
+        <label><input type="radio" name="ar"><span><i class="shape sq"></i>Square</span></label>
+        <label><input type="radio" name="ar"><span><i class="shape wide"></i>Wide</span></label>
+      </div>
+      <p class="label">Captions</p>
+      <div class="choices caps">
+        <label><input type="radio" name="cs" checked><span class="c bold">so <b>this</b> is</span></label>
+        <label><input type="radio" name="cs"><span class="c box">so <b>this</b> is</span></label>
+        <label><input type="radio" name="cs"><span class="c pop">SO <b>THIS</b></span></label>
+        <label><input type="radio" name="cs"><span class="c basic">so this is</span></label>
+      </div>
+      <p class="label">Two people talking?</p>
+      <div class="choices two">
+        <label><input type="radio" name="lay" checked><span>Follow who talks</span></label>
+        <label><input type="radio" name="lay"><span>Split screen</span></label>
+      </div>
+      <div class="toggles">
+        <label class="pill-check"><input type="checkbox" checked><span>😄 Emoji</span></label>
+        <label class="pill-check"><input type="checkbox"><span>🎨 My brand kit</span></label>
+      </div>
+      <details class="brand">
+        <summary>Edit brand kit</summary>
+        <div class="brand-row">
+          <label>Accent <input type="color" value="#ff5b3a"></label>
+          <label>Text <input type="color" value="#ffffff"></label>
+          <label>Corner <select><option>Top right</option><option>Top left</option><option>Bottom right</option><option>Bottom left</option></select></label>
+        </div>
+        <div class="brand-row"><span class="file">🖼 logo.png</span><span class="file">🔤 add a font (.ttf/.otf)</span></div>
+        <button class="btn small" type="button">Save kit</button>
+      </details>
+    </li>
+
+    <li class="card step-3">
+      <h2><span class="num">3</span> Get your clips</h2>
+      <button class="btn big" type="button">Make my clips ✨</button>
+      <div class="progress">
+        <div class="ptop"><strong>Finding the good bits…</strong><span>62%</span></div>
+        <div class="track"><div style="width:62%"></div></div>
+        <p>🍿 First clip lands in about 40 s. No queue right now.</p>
+      </div>
+    </li>
+  </ol>
+
+  <section class="recent" id="recent">
+    <h2>Your videos</h2>
+    <div class="tiles">
+      <a class="tile t1" href="project.html"><b>podcast_landscape.mp4</b><span>4 clips · ready</span></a>
+      <a class="tile t2" href="project.html"><b>two_speakers.mp4</b><span>2 clips · ready</span></a>
+      <a class="tile t3" href="project.html"><b>interview_ep12.mp4</b><span>1 clip · cooking…</span></a>
+      <a class="tile t4" href="project.html"><b>hebrew_talk.mp4</b><span>oops, failed</span></a>
+    </div>
+  </section>
+</main>
+<footer class="foot">Made with ClipMaker · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 2 “Confetti” mockup</footer>
+</body>
+</html>
