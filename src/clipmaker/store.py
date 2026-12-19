@@ -62,6 +62,34 @@ class Connection(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class Post(Base):
+    """A clip posted (or being posted) to a connected account (M8 part 2, D-058).
+
+    No foreign key to clips: projects expire after 24 h, but the post rows stay so the daily
+    platform quota keeps counting and the user can still find the link.
+    """
+    __tablename__ = "posts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64), index=True)
+    clip_id: Mapped[int] = mapped_column(Integer, index=True)
+    platform: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(255), default="")
+    privacy: Mapped[str] = mapped_column(String(16), default="private")
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued|uploading|done|failed
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    remote_id: Mapped[str] = mapped_column(String(64), default="")
+    url: Mapped[str] = mapped_column(String(255), default="")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "clip_id": self.clip_id, "platform": self.platform, "status": self.status,
+                "progress": round(self.progress, 3), "privacy": self.privacy, "url": self.url,
+                "error": self.error}
+
+
 class Job(Base):
     __tablename__ = "jobs"
 

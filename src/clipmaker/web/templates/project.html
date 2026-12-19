@@ -72,6 +72,25 @@
         </form>
       </details>
       {% endif %}
+      {% if youtube and job and job.status == "done" and c.file %}
+      {% set mine = posts.get(c.id, []) %}
+      {% set live = mine|selectattr("status", "in", ["queued", "uploading"])|first %}
+      <details class="editbox postbox"{% if live %} open{% endif %}><summary>▶ Post to YouTube</summary>
+        <form class="post" data-clip="{{ c.id }}" data-post="{{ live.id if live else '' }}">
+          <p class="hint">To <b dir="auto">{{ youtube.account }}</b> as a Short.</p>
+          <label>Title<input name="title" dir="auto" maxlength="100" value="{{ c.title }}"></label>
+          <label>Description<textarea name="description" dir="auto" maxlength="4900">{{ c.text }}</textarea></label>
+          <label>Who can watch<select name="privacy">
+            <option value="private" selected>Only me (private)</option>
+            <option value="unlisted">Anyone with the link (unlisted)</option>
+            <option value="public">Everyone (public)</option>
+          </select></label>
+          <button class="btn blue" type="submit">Post to YouTube</button>
+          <div class="status" role="status"></div>
+        </form>
+        {% for p in mine if p.status == "done" %}<p class="posted">✅ Posted ({{ p.privacy }}): <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url }}</a></p>{% endfor %}
+      </details>
+      {% endif %}
     </article>
     {% endfor %}
   </div>
@@ -114,6 +133,42 @@
         return;
       }
       watch(form, j.job_id);
+    });
+  });
+  // Post a clip to YouTube (M8, D-058): start the upload, then poll the post until it's done.
+  function watchPost(form, postId) {
+    const btn = form.querySelector("button"), status = form.querySelector(".status");
+    btn.disabled = true;
+    status.className = "status";
+    (async function poll() {
+      const r = await fetch(`/api/posts/${postId}`);
+      const p = r.ok ? await r.json() : {status: "failed", error: "lost track of the upload"};
+      if (p.status === "done") return location.reload();
+      if (p.status === "failed") {
+        btn.disabled = false;
+        status.className = "status err";
+        status.textContent = "Posting failed: " + (p.error || "");
+        return;
+      }
+      status.textContent = `Uploading to YouTube… ${Math.round(p.progress * 100)} %`;
+      setTimeout(poll, 2000);
+    })();
+  }
+  document.querySelectorAll("form.post").forEach(form => {
+    if (form.dataset.post) watchPost(form, form.dataset.post);
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const f = new FormData(form), status = form.querySelector(".status");
+      const body = {title: f.get("title"), description: f.get("description"), privacy: f.get("privacy")};
+      const r = await fetch(`/api/clips/${form.dataset.clip}/post/youtube`, {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        status.className = "status err";
+        status.textContent = j.detail || `Error ${r.status}`;
+        return;
+      }
+      watchPost(form, j.post_id);
     });
   });
 </script>

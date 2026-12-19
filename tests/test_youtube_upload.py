@@ -188,3 +188,104 @@ def test_refresh_only_when_needed_and_reconnect_message(monkeypatch):
         oauth.refresh("youtube", legacy, now=1)
     with pytest.raises(oauth.OAuthError, match="expired"):
         oauth.refresh("youtube", {"access_token": "a", "expires_at": 0}, now=1)
+
+
+# --- web: "Post to YouTube" on the project page -------------------------------------------
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+
+from clipmaker import accounts as acc  # noqa: E402
+from clipmaker import connections as conn  # noqa: E402
+from clipmaker import posting  # noqa: E402
+from clipmaker.store import Clip, Post, session_factory  # noqa: E402
+
+from test_accounts import _app, _login  # noqa: E402
+
+
+def _done_project(app, client):
+    up = client.post("/api/projects", files={"file": ("talk.mp4", b"\x00" * 64, "video/mp4")})
+    assert up.status_code == 201, up.text
+    assert app.state.worker.run_once() == "done"
+    with session_factory(app.state.engine)() as s:
+        clip = s.scalar(select(Clip).where(Clip.project_id == up.json()["project_id"]))
+        return up.json()["project_id"], clip.id
+
+
+def _web(tmp_path, monkeypatch):
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "cid")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "sec")
+    app, engine = _app(tmp_path, monkeypatch)
+    app.state.post_runner = posting.run  # synchronous in tests
+    noam = TestClient(app)
+    _login(noam, "noam")
+    return app, engine, noam
+
+
+def test_post_clip_to_youtube_refreshes_token_and_records_link(tmp_path, monkeypatch):
+    app, engine, noam = _web(tmp_path, monkeypatch)
+    pid, cid = _done_project(app, noam)
+    page = noam.get(f"/projects/{pid}").text
+    assert "Post to YouTube" not in page  # not connected yet
+    assert noam.post(f"/api/clips/{cid}/post/youtube", json={}).status_code == 409
+    owner = acc.owner_id("noam")
+    conn.save(engine, app.state.token_cipher, owner, "youtube", "Noam Talks",
+              {"access_token": "old", "refresh_token": "r", "expires_at": 0})
+    assert "Post to YouTube" in noam.get(f"/projects/{pid}").text and "Noam Talks" in noam.get(f"/projects/{pid}").text
+    monkeypatch.setattr(oauth, "_post_form", lambda url, form: {"access_token": "fresh", "expires_in": 3600})
+    uploads = []
+
+    def fake_upload(token, video, title, description, privacy, progress=None):
+        uploads.append((token, video.name, title, description, privacy))
+        progress(0.5)
+        return youtube.Uploaded("vid1", "https://youtube.com/shorts/vid1")
+    monkeypatch.setattr(youtube, "upload", fake_upload)
+    r = noam.post(f"/api/clips/{cid}/post/youtube", json={"title": "", "description": "d", "privacy": "unlisted"})
+    assert r.status_code == 202, r.text
+    st = noam.get(f"/api/posts/{r.json()['post_id']}").json()
+    assert st["status"] == "done" and st["url"] == "https://youtube.com/shorts/vid1"
+    assert uploads == [("fresh", "clip_01.mp4", "Hook", "d", "unlisted")]  # clip title used when empty
+    assert conn.tokens(engine, app.state.token_cipher, owner, "youtube")["access_token"] == "fresh"  # saved back
+    assert "https://youtube.com/shorts/vid1" in noam.get(f"/projects/{pid}").text
+    # Other users can't see the post or post someone else's clip.
+    dana = TestClient(app)
+    _login(dana, "dana")
+    assert dana.get(f"/api/posts/{r.json()['post_id']}").status_code == 404
+    assert dana.post(f"/api/clips/{cid}/post/youtube", json={}).status_code == 404
+    assert noam.post(f"/api/clips/{cid}/post/youtube", json={"privacy": "everyone"}).status_code == 400
+
+
+def test_post_failures_quota_and_restart(tmp_path, monkeypatch):
+    app, engine, noam = _web(tmp_path, monkeypatch)
+    pid, cid = _done_project(app, noam)
+    owner = acc.owner_id("noam")
+    conn.save(engine, app.state.token_cipher, owner, "youtube", "Ch", {"access_token": "a", "expires_at": 4e9})
+    calls = []
+
+    def expired_then_401(token, *a, **k):
+        calls.append(token)
+        raise youtube.TokenExpired("YouTube asked to sign in again")
+    monkeypatch.setattr(youtube, "upload", expired_then_401)
+    r = noam.post(f"/api/clips/{cid}/post/youtube", json={})
+    st = noam.get(f"/api/posts/{r.json()['post_id']}").json()
+    # 401 -> forced refresh, which fails without a refresh token: a clear "connect again".
+    assert st["status"] == "failed" and "connect" in st["error"] and calls == ["a"]
+    # The app-wide daily quota (6 uploads) counts done/in-progress posts, not failed ones.
+    with session_factory(engine)() as s:
+        s.add_all([Post(owner="other", clip_id=999, platform="youtube", status="done") for _ in range(6)])
+        s.commit()
+    r = noam.post(f"/api/clips/{cid}/post/youtube", json={})
+    assert r.status_code == 429 and "tomorrow" in r.json()["detail"]
+    with session_factory(engine)() as s:
+        s.add(Post(owner=owner, clip_id=cid, platform="youtube", status="uploading"))
+        s.commit()
+    assert posting.fail_interrupted(engine) == 1
+    with session_factory(engine)() as s:
+        assert s.scalar(select(Post).where(Post.status == "uploading")) is None
+
+
+def test_posting_needs_sign_in(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLIPMAKER_AUTH", raising=False)
+    from clipmaker.web.app import create_app
+    from test_jobs import _settings, fake_runner
+    client = TestClient(create_app(_settings(tmp_path), runner=fake_runner))
+    assert client.post("/api/clips/1/post/youtube", json={}).status_code == 401

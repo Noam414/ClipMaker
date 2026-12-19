@@ -161,13 +161,15 @@ main.project { max-width: 1180px; margin: 0 auto; padding: 16px 24px; }
 .clip details { margin: 6px 4px 0; }
 .clip details > summary { cursor: pointer; font-weight: 700; font-size: 14px; padding: 4px 0; }
 .clip details p { font-size: 14px; line-height: 1.5; margin: 6px 0 0; }
-form.edit { display: grid; gap: 10px; margin-top: 8px; }
-form.edit label { display: grid; gap: 4px; font-weight: 700; font-size: 13px; }
-form.edit textarea, form.edit input { border: 2.5px solid var(--ink); border-radius: 12px; padding: 8px 10px; font: 15px var(--font); background: #fff; color: var(--ink); width: 100%; }
-form.edit textarea { min-height: 110px; resize: vertical; }
+form.edit, form.post { display: grid; gap: 10px; margin-top: 8px; }
+form.edit label, form.post label { display: grid; gap: 4px; font-weight: 700; font-size: 13px; }
+form.edit textarea, form.edit input, form.post textarea, form.post input, form.post select { border: 2.5px solid var(--ink); border-radius: 12px; padding: 8px 10px; font: 15px var(--font); background: #fff; color: var(--ink); width: 100%; }
+form.edit textarea, form.post textarea { min-height: 110px; resize: vertical; }
 form.edit .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-form.edit .status { font-size: 13px; color: var(--muted); }
-form.edit .status.err { color: var(--bad); }
+form.edit .status, form.post .status { font-size: 13px; color: var(--muted); }
+form.edit .status.err, form.post .status.err { color: var(--bad); }
+form.post .hint { margin: 0; color: var(--muted); }
+.clip .posted { overflow-wrap: anywhere; }
 
 @media (max-width: 960px) {
   .steps { grid-template-columns: 1fr 1fr; } .step-3 { grid-column: 1 / -1; transform: none; }
@@ -175,6 +177,7 @@ form.edit .status.err { color: var(--bad); }
 }
 @media (max-width: 600px) {
   .top { padding: 14px 16px; } .top nav > a:first-child { display: none; }
+  .top { gap: 10px; } .top nav { gap: 12px; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; min-width: 0; }
   main.home, main.project { padding: 8px 16px; }
   .hero { padding: 20px 0 28px; } .sticker { display: none; } .lead { font-size: 16px; }
   .steps { grid-template-columns: 1fr; } .step-2 { transform: none; }

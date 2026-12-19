@@ -84,6 +84,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if settings.worker:
+            from clipmaker.posting import fail_interrupted
+
+            fail_interrupted(engine)  # uploads cut off by a restart can't resume (D-058)
             worker.start()
             if janitor.enabled():
                 janitor.start()
@@ -96,6 +99,9 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     app.state.engine = engine
     app.state.worker = worker
     app.state.janitor = janitor
+    from clipmaker import posting
+
+    app.state.post_runner = posting.start  # tests swap in posting.run (synchronous)
     # Design 2 "Confetti" (D-039): its stylesheet and self-hosted fonts (no font CDN).
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 
@@ -433,6 +439,46 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
         job = enqueue(engine, pid, {"edit": edit})
         return {"job_id": job.id, "clip_id": clip_id, "bounds": [lo, hi]}
 
+    @app.post("/api/clips/{clip_id}/post/{platform}", status_code=202)
+    def post_clip(clip_id: int, platform: str, request: Request, title: str = Body(""),
+                  description: str = Body(""), privacy: str = Body("private")) -> dict:
+        """Post a finished clip to the signed-in user's connected channel (M8 part 2, D-058)."""
+        if request.state.user is None:
+            raise HTTPException(401, "Sign in to post clips to your accounts.")
+        if len(title) > 500 or len(description) > 5000:
+            raise HTTPException(400, "The text is too long.")
+        with Session() as s:
+            clip = s.get(Clip, clip_id)
+            if clip is None:
+                raise HTTPException(404, "no such clip")
+            p = _own(s, clip.project_id, request)
+            if p.owner != request.state.visitor:
+                raise HTTPException(404, "no such clip")
+            job = main_job(p)
+            if job is None or job.status != "done" or clip.job_id != job.id or not clip.file:
+                raise HTTPException(409, "Clips can be posted once processing has finished.")
+            if any(is_edit_job(j) and j.status in ("queued", "running") and j.options["edit"]["clip_row"] == clip_id
+                   for j in p.jobs):
+                raise HTTPException(409, "Wait until this clip has been re-rendered.")
+            video = project_dir(settings.data_dir, p.id) / clip.file
+            title = title.strip() or clip.title or p.name
+        try:
+            post_id = posting.create(engine, cipher, request.state.visitor, clip_id, platform, title, privacy)
+        except posting.PostError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+        app.state.post_runner(engine, cipher, post_id, video, description)
+        return {"post_id": post_id}
+
+    @app.get("/api/posts/{post_id}")
+    def post_status(post_id: int, request: Request) -> dict:
+        from clipmaker.store import Post
+
+        with Session() as s:
+            post = s.get(Post, post_id)
+            if post is None or post.owner != request.state.visitor:
+                raise HTTPException(404, "no such post")
+            return post.to_dict()
+
     def _download_name(project_id: int, suffix: str) -> str:
         with Session() as s:
             p = s.get(Project, project_id)
@@ -486,9 +532,15 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             delete_in = (f"{int(left // 3600)} h" if left >= 3600 else f"{max(1, int(left // 60))} min") if keep else ""
             editing = {j.options["edit"]["clip_row"]: j.id for j in p.jobs
                        if is_edit_job(j) and j.status in ("queued", "running")}
+            youtube = None
+            if request.state.user is not None and p.owner == request.state.visitor:
+                youtube = next((c for c in conn.statuses(engine, cipher, request.state.visitor)
+                                if c.platform == "youtube" and c.connected and not c.broken), None)
+            posts = posting.for_clips(engine, request.state.visitor, [c.id for c in clips]) if youtube else {}
             return TEMPLATES.TemplateResponse(request, "project.html",
                                               {"project": p, "job": job, "clips": clips, "editing": editing,
-                                               "keep_hours": keep, "delete_in": delete_in})
+                                               "keep_hours": keep, "delete_in": delete_in,
+                                               "youtube": youtube, "posts": posts})
 
     def _safe_next(nxt: str) -> str:
         # Only same-site paths: "/x" but never "//evil.example" or "/\\evil".

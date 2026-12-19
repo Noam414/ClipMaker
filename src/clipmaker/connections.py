@@ -118,6 +118,22 @@ def save(engine, f: MultiFernet, owner: str, platform: str, account: str, tokens
         s.commit()
 
 
+def update_tokens(engine, f: MultiFernet, owner: str, platform: str, tokens: dict) -> bool:
+    """Store refreshed tokens for an existing connection (keeps the account name)."""
+    from sqlalchemy import select
+
+    from clipmaker.store import Connection, session_factory, utcnow
+
+    with session_factory(engine)() as s:
+        row = s.scalar(select(Connection).where(Connection.owner == owner, Connection.platform == platform))
+        if row is None:  # disconnected meanwhile: don't bring it back
+            return False
+        row.tokens = encrypt(f, tokens)
+        row.updated_at = utcnow()
+        s.commit()
+        return True
+
+
 def tokens(engine, f: MultiFernet, owner: str, platform: str) -> dict | None:
     """The decrypted tokens for posting, or None if not connected or unreadable."""
     from sqlalchemy import select
