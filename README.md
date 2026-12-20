@@ -108,3 +108,5 @@ The eval writes `eval/results/latest.json` and appends to `eval/results/history.
 ## Credits
 
 Colour emoji graphics: [Twemoji](https://github.com/jdecked/twemoji) (jdecked fork of Twitter's Twemoji), licensed CC-BY 4.0.
+
+Hebrew speech recognition: [zipformer2-66m-streaming-he](https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he) by Yakov Kolani, mirrored by [ivrit.ai](https://www.ivrit.ai), licensed CC-BY 4.0 (downloaded at runtime, not redistributed). Hebrew test speech for `scripts/eval_hebrew.py`: [Google FLEURS](https://huggingface.co/datasets/google/fleurs) he_il, CC-BY 4.0 (downloaded at runtime).

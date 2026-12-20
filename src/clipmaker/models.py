@@ -35,6 +35,25 @@ def _download(url: str, dest: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+# Hebrew ASR (D-063): ivrit.ai's mirror of Yakov Kolani's streaming Zipformer2 transducer,
+# 66 M parameters, CC-BY-4.0, int8 sherpa-onnx export (~72 MB). Pinned to a revision so a
+# changed upload can't change our captions silently.
+ZIPFORMER_HE_REPO = "https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he/resolve/{rev}/sherpa-onnx/{name}"
+ZIPFORMER_HE_REV = "main"
+ZIPFORMER_HE_FILES = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+
+
+def zipformer_he() -> dict[str, Path]:
+    """Paths to the Hebrew Zipformer transducer (encoder/decoder/joiner/tokens), downloaded once."""
+    folder = models_dir() / "zipformer2-66m-streaming-he"
+    files = {n.split(".")[0]: folder / n for n in ZIPFORMER_HE_FILES}
+    for name, path in zip(ZIPFORMER_HE_FILES, files.values()):
+        if not path.is_file():
+            folder.mkdir(parents=True, exist_ok=True)
+            _download(ZIPFORMER_HE_REPO.format(rev=ZIPFORMER_HE_REV, name=name), path)
+    return files
+
+
 def silero_vad() -> Path:
     path = models_dir() / "silero_vad.onnx"
     if not path.is_file():

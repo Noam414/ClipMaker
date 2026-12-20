@@ -67,6 +67,55 @@ class Transcript:
                    prescan=d.get("prescan"))
 
 
+ASR_VERSION = "2"  # bump when decoding changes, so cached transcripts aren't reused
+TRANSDUCER_TAIL_S = 1.5  # silence fed after a chunk so a streaming model emits its last words
+# A streaming model emits a word a little after it's spoken: on FLEURS he_il the first word
+# came 0.25 s (median; p25 0.17, p75 0.42) after the speech onset, so captions would lag.
+TRANSDUCER_LAG_S = 0.25
+
+
+def decode_transducer(rec, samples, start: float) -> tuple[str, list[Word]]:
+    """Decode one VAD chunk with a streaming transducer; words carry the model's own times
+    (the time of each word's first token), not times spread by length."""
+    import numpy as np
+
+    stream = rec.create_stream()
+    stream.accept_waveform(SAMPLE_RATE, samples)
+    stream.accept_waveform(SAMPLE_RATE, np.zeros(int(TRANSDUCER_TAIL_S * SAMPLE_RATE), dtype=np.float32))
+    stream.input_finished()
+    while rec.is_ready(stream):
+        rec.decode_stream(stream)
+    res = rec.get_result_all(stream)
+    end = start + len(samples) / SAMPLE_RATE
+    return res.text.strip(), words_from_tokens(list(res.tokens), list(res.timestamps), start, end)
+
+
+def words_from_tokens(tokens: list[str], times: list[float], start: float, end: float) -> list[Word]:
+    """BPE tokens (a leading "▁" or space starts a word) with their emission times -> words. A word ends where
+    the next one starts (capped at 1.2 s past its last token), the last one at the chunk end."""
+    groups: list[tuple[str, float, float]] = []
+    for tok, t in zip(tokens, times):
+        t = start + max(0.0, float(t) - TRANSDUCER_LAG_S)
+        if tok[:1] in ("▁", " ") or not groups:
+            word = tok.lstrip("▁ ")
+            if word:
+                groups.append((word, t, t))
+            elif not groups:
+                continue
+            else:
+                groups.append(("", t, t))
+        else:
+            w, a, _ = groups[-1]
+            groups[-1] = (w + tok, a, t)
+    groups = [g for g in groups if g[0]]
+    words = []
+    for i, (w, a, last) in enumerate(groups):
+        nxt = groups[i + 1][1] if i + 1 < len(groups) else end
+        b = min(nxt, max(last + 0.2, a + 0.1) + 1.0, end)
+        words.append(Word(round(min(a, end), 3), round(max(b, min(a, end)), 3), w))
+    return words
+
+
 def spread_words(text: str, start: float, end: float) -> list[Word]:
     """Assign each whitespace-separated word a time span proportional to its length."""
     tokens = text.split()
@@ -338,6 +387,18 @@ def english_engine() -> str:
     return engine
 
 
+HEBREW_ENGINES = ("zipformer-he", "whisper")
+
+
+def hebrew_engine() -> str:
+    """ASR engine for Hebrew: ivrit.ai's Zipformer by default (D-063): on real Hebrew speech
+    (FLEURS he_il) WER 0.20 at 0.03x real time, against Whisper base's 1.04 at 0.31x."""
+    engine = os.environ.get("CLIPMAKER_HE_ENGINE", "zipformer-he").strip().lower()
+    if engine not in HEBREW_ENGINES:
+        raise ValueError(f"CLIPMAKER_HE_ENGINE={engine!r}; choose from {HEBREW_ENGINES}")
+    return engine
+
+
 def _threads() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
@@ -384,7 +445,17 @@ def detect_language(samples, whisper_model: str = "base") -> str:
 
 
 def _recognizer(engine: str, language: str | None, threads: int | None = None):
-    """(sherpa-onnx recognizer, model label) for `engine` ("whisper-<size>" or "moonshine-<size>")."""
+    """(sherpa-onnx recognizer, model label) for `engine` ("whisper-<size>", "moonshine-<size>"
+    or "zipformer-he")."""
+    if engine == "zipformer-he":
+        import sherpa_onnx
+
+        from clipmaker import models
+        f = models.zipformer_he()
+        rec = sherpa_onnx.OnlineRecognizer.from_transducer(
+            tokens=str(f["tokens"]), encoder=str(f["encoder"]), decoder=str(f["decoder"]),
+            joiner=str(f["joiner"]), model_type="zipformer2", num_threads=threads or _threads())
+        return rec, "zipformer2-66m-he-int8"
     import sherpa_onnx
 
     from clipmaker import models
@@ -404,10 +475,31 @@ def _recognizer(engine: str, language: str | None, threads: int | None = None):
     return rec, f"whisper-{size}-int8"
 
 
+# sherpa-onnx stops Whisper at 6 tokens per second of audio by default. That's enough for
+# English, but Hebrew (and most non-Latin scripts) needs 2-4 tokens per word, so real Hebrew
+# speech was cut mid-sentence ("the decode stopped at the token limit"). Whisper's decoder
+# allows 448 tokens; a VAD chunk is at most ~30 s.
+WHISPER_TOKENS_PER_SECOND = 24
+WHISPER_CONTEXT_TOKENS = 440
+
+
+def raise_token_limits(stream) -> None:
+    """Lift sherpa-onnx's per-stream Whisper token caps where the stream has them."""
+    for key, value in (("max_tokens_per_second", WHISPER_TOKENS_PER_SECOND),
+                       ("max_context_tokens", WHISPER_CONTEXT_TOKENS)):
+        try:  # (has_option only reports options that were already set)
+            stream.set_option(key, str(value))
+        except (AttributeError, RuntimeError):  # older sherpa-onnx without per-stream options
+            pass
+
+
 def choose_engine(language: str | None, whisper_model: str) -> str:
-    """English goes to the faster English engine; everything else (Hebrew) stays on Whisper."""
+    """English and Hebrew get their own fast engines; other languages stay on Whisper."""
     if language == "en":
         engine = english_engine()
+        return f"whisper-{whisper_model}" if engine == "whisper" else engine
+    if language == "he":
+        engine = hebrew_engine()
         return f"whisper-{whisper_model}" if engine == "whisper" else engine
     return f"whisper-{whisper_model}"
 
@@ -427,6 +519,7 @@ def transcribe(path: str | Path, language: str | None = None, model: str | None 
     key = transcript_cache.cache_key(audio, {"language": language, "model": model,
                                              "whisper": whisper_model,
                                              "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", ""),
+                                             "he_engine": hebrew_engine() + ":" + ASR_VERSION,
                                              **({"prescan": True} if scan else {})})
     hit = transcript_cache.load(key)
     if hit is not None:
@@ -457,22 +550,25 @@ def _transcribe_audio(audio, language: str | None, model: str | None, whisper_mo
         rec, label = _recognizer(engine, language, threads)
         recognizers.put(rec)
 
-    def decode(chunk) -> str:
+    def decode(chunk) -> tuple[str, list[Word] | None]:
         rec = recognizers.get()
         try:
+            if hasattr(rec, "is_ready"):  # streaming transducer (zipformer-he): real token times
+                return decode_transducer(rec, clipped(chunk[1]), chunk[0])
             stream = rec.create_stream()
+            raise_token_limits(stream)
             stream.accept_waveform(SAMPLE_RATE, clipped(chunk[1]))
             rec.decode_stream(stream)
-            return stream.result.text.strip()
+            return stream.result.text.strip(), None
         finally:
             recognizers.put(rec)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        texts = list(pool.map(decode, chunks))  # in chunk order
+        decoded = list(pool.map(decode, chunks))  # in chunk order
     segments: list[Segment] = []
-    for (start, samples), text in zip(chunks, texts):
+    for (start, samples), (text, words) in zip(chunks, decoded):
         if not text:
             continue
         end = start + len(samples) / SAMPLE_RATE
-        segments.append(Segment(round(start, 3), round(end, 3), text, spread_words(text, start, end)))
+        segments.append(Segment(round(start, 3), round(end, 3), text, words or spread_words(text, start, end)))
     return Transcript(language=language, model=label, segments=segments, prescan=scan_info)

@@ -59,12 +59,12 @@ def test_cli_end_to_end_portrait(manifest, tmp_path):
     assert (info.width, info.height) == (1080, 1920) and info.has_audio
 
 
-def test_english_goes_to_moonshine_and_hebrew_stays_on_whisper(monkeypatch):
+def test_english_goes_to_moonshine_and_other_languages_to_whisper(monkeypatch):
     from clipmaker.transcribe import choose_engine
 
     monkeypatch.delenv("CLIPMAKER_EN_ENGINE", raising=False)
     assert choose_engine("en", "base") == "moonshine-base"
-    assert choose_engine("he", "base") == "whisper-base"
+    assert choose_engine("ru", "base") == "whisper-base"  # Hebrew: Zipformer since D-063
     assert choose_engine(None, "small") == "whisper-small"
     monkeypatch.setenv("CLIPMAKER_EN_ENGINE", "whisper")
     assert choose_engine("en", "tiny") == "whisper-tiny"
@@ -118,6 +118,7 @@ def test_parallel_decoding_matches_one_worker(manifest, monkeypatch):
     one = transcribe(path, language="en").to_dict()
     monkeypatch.setenv("CLIPMAKER_ASR_WORKERS", "2")
     two = transcribe(path, language="en").to_dict()
+    one.pop("cached", None), two.pop("cached", None)  # the 2nd call may come from the cache
     assert one == two and len(one["segments"]) > 3
 
 
@@ -359,3 +360,29 @@ def test_prescan_forced_on_a_short_fixture_transcribes_less(manifest, monkeypatc
     assert info and 0.35 <= info["kept_speech_s"] / info["total_speech_s"] <= 0.6
     spans = info["windows"]
     assert tr.segments and all(any(a <= s.start and s.end <= b + 20 for a, b in spans) for s in tr.segments)
+
+
+def test_words_from_transducer_tokens():
+    """D-063: the Hebrew Zipformer's BPE tokens (a leading space or '▁' starts a word) and
+    emission times become words with real times, shifted back by the model's lag."""
+    from clipmaker.transcribe import TRANSDUCER_LAG_S as lag, words_from_tokens
+
+    toks = [" ע", "וצ", "מת", "ה", " חו", "דר", "ת", "▁על", " כולם"]
+    times = [0.72, 0.80, 0.92, 1.08, 1.20, 1.32, 1.40, 1.72, 1.84]
+    words = words_from_tokens(toks, times, start=10.0, end=13.0)
+    assert [w.word for w in words] == ["עוצמתה", "חודרת", "על", "כולם"]
+    assert words[0].start == pytest.approx(10.72 - lag) and words[0].end == pytest.approx(words[1].start)
+    assert words[-1].end <= 13.0 and all(w.start <= w.end for w in words)
+    assert words_from_tokens([], [], 0, 1) == []
+    long_gap = words_from_tokens([" a", " b"], [0.5, 9.0], start=0.0, end=10.0)
+    assert long_gap[0].end <= 0.5 - lag + 1.3  # a pause doesn't stretch the word across it
+
+
+def test_hebrew_goes_to_zipformer_unless_configured(monkeypatch):
+    from clipmaker.transcribe import choose_engine
+
+    monkeypatch.delenv("CLIPMAKER_HE_ENGINE", raising=False)
+    assert choose_engine("he", "base") == "zipformer-he"
+    monkeypatch.setenv("CLIPMAKER_HE_ENGINE", "whisper")
+    assert choose_engine("he", "base") == "whisper-base"
+    assert choose_engine("ar", "base") == "whisper-base"
