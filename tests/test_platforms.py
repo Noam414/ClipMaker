@@ -300,3 +300,57 @@ def test_probe_classifies_failures(monkeypatch, stderr, status):
 def test_platform_check_probe_cli_usage(capsys):
     from clipmaker.cli import main
     assert main(["platform-check", "--probe"]) == 2
+
+
+BOT = "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser"
+
+
+def test_bot_check_switches_to_fallback_clients_at_once(monkeypatch):
+    """D-062: from a datacenter IP the default clients hit the bot check, tv/web_embedded don't."""
+    import time
+
+    from clipmaker import platforms
+    seen = []
+
+    def run(cmd, **k):
+        seen.append(list(cmd))
+        ok = any("player_client=" in a for a in cmd)
+        return subprocess.CompletedProcess(cmd, 0 if ok else 1, "file\n" if ok else "", "" if ok else BOT)
+    monkeypatch.setattr(platforms.subprocess, "run", run)
+    monkeypatch.setattr(time, "sleep", lambda s: pytest.fail("no pause before switching clients"))
+    cmd = ["yt-dlp", "--extractor-args", "youtubepot-bgutilhttp:base_url=http://pot:4416", "-f", "b",
+           "--", "https://www.youtube.com/watch?v=x"]
+    proc = platforms._run_ytdlp(cmd, YtdlpConfig(retries=0), "The download")
+    assert proc.returncode == 0 and len(seen) == 2
+    assert seen[1][-4:] == ["--extractor-args", "youtube:player_client=tv,web_embedded",
+                            "--", "https://www.youtube.com/watch?v=x"]
+    assert "youtubepot-bgutilhttp:base_url=http://pot:4416" in seen[1]  # the PO token stays on
+
+
+def test_fallback_clients_off_or_also_blocked(monkeypatch):
+    from clipmaker import platforms
+    seen = []
+    monkeypatch.setattr(platforms.subprocess, "run",
+                        lambda cmd, **k: seen.append(cmd) or subprocess.CompletedProcess(cmd, 1, "", BOT))
+    cmd = ["yt-dlp", "--", "https://youtu.be/x"]
+    platforms._run_ytdlp(cmd, YtdlpConfig(retries=0, fallback_clients=""), "x")
+    assert len(seen) == 1  # off: no switch
+    seen.clear()
+    proc = platforms._run_ytdlp(cmd, YtdlpConfig(retries=0), "x")
+    assert len(seen) == 2 and proc.returncode == 1  # switched once, then gave up
+    assert "bot check" in platforms.friendly_error(proc.stderr)
+    assert YtdlpConfig.from_env({"CLIPMAKER_YTDLP_FALLBACK_CLIENTS": ""}).fallback_clients == ""
+    assert YtdlpConfig.from_env({}).fallback_clients == "tv,web_embedded"
+
+
+def test_probe_reports_the_fallback_clients(monkeypatch):
+    from clipmaker import platforms
+
+    def run(cmd, **k):
+        if any("player_client=" in a for a in cmd):
+            return subprocess.CompletedProcess(cmd, 0, '{"duration": 634, "format_id": "301"}\n', "")
+        return subprocess.CompletedProcess(cmd, 1, "", BOT)
+    monkeypatch.setattr(platforms.subprocess, "run", run)
+    report = platforms.probe("https://www.youtube.com/watch?v=x", YtdlpConfig())
+    assert report["status"] == "ok" and report["default_clients"] == "bot_check"
+    assert report["clients"] == "tv,web_embedded" and report["format_id"] == "301"

@@ -114,6 +114,10 @@ class YtdlpConfig:
     js_runtime: str | None = None
     extractors: tuple[str, ...] = EXTRACTORS
     extra_args: list[str] = field(default_factory=list)
+    # YouTube clients to switch to when the default ones hit the bot check (D-062): from
+    # datacenter IPs the `tv` and `web_embedded` clients are still served (web_embedded: HLS up
+    # to 1080p with audio). "" turns the fallback off (CLIPMAKER_YTDLP_FALLBACK_CLIENTS).
+    fallback_clients: str = "tv,web_embedded"
     retries: int = 2  # extra attempts after a transient failure (CLIPMAKER_YTDLP_RETRIES)
     retry_wait: float = 10.0  # seconds before the first retry; x3 for each next one
 
@@ -126,6 +130,7 @@ class YtdlpConfig:
             cookies_file=Path(cookies) if cookies else None,
             proxy=(env.get("CLIPMAKER_YTDLP_PROXY") or None),
             js_runtime=(env.get("CLIPMAKER_YTDLP_JS_RUNTIME") or None),
+            fallback_clients=env.get("CLIPMAKER_YTDLP_FALLBACK_CLIENTS", "tv,web_embedded").strip(),
             retries=max(0, int(env.get("CLIPMAKER_YTDLP_RETRIES") or 2)),
             retry_wait=max(0.0, float(env.get("CLIPMAKER_YTDLP_RETRY_WAIT") or 10)),
         )
@@ -171,16 +176,41 @@ def is_transient(stderr: str) -> bool:
     return any(n in text for n in _TRANSIENT) and not any(n in text for n in _FINAL)
 
 
+def is_bot_check(stderr: str) -> bool:
+    text = (stderr or "").lower().replace("’", "'")
+    return "not a bot" in text
+
+
+def with_fallback_clients(cmd: list[str], config: "YtdlpConfig") -> list[str] | None:
+    """`cmd` asking YouTube through the fallback player clients, or None when there's nothing
+    to switch to (fallback off, or already in use)."""
+    if not config.fallback_clients or any("player_client=" in a for a in cmd) or "--" not in cmd:
+        return None
+    i = len(cmd) - 1 - cmd[::-1].index("--")
+    return cmd[:i] + ["--extractor-args", f"youtube:player_client={config.fallback_clients}"] + cmd[i:]
+
+
 def _run_ytdlp(cmd: list[str], config: "YtdlpConfig", what: str) -> subprocess.CompletedProcess:
     """Run yt-dlp; retry transient failures `config.retries` times with growing pauses
-    (`config.retry_wait` s, then 3x that, ...). Raises FetchError on a timeout."""
+    (`config.retry_wait` s, then 3x that, ...). Raises FetchError on a timeout.
+
+    A bot check switches to the fallback YouTube clients at once (no pause, not counted as
+    a retry); the rest of the run keeps using them (D-062)."""
     import time
 
-    for attempt in range(config.retries + 1):
+    attempt = 0
+    while True:
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
         except subprocess.TimeoutExpired as exc:
             raise FetchError(f"{what} took too long. Upload the file instead.") from exc
+        if proc.returncode != 0 and is_bot_check(proc.stderr):
+            switched = with_fallback_clients(cmd, config)
+            if switched is not None:
+                log.info("yt-dlp hit YouTube's bot check (%s); retrying with player clients %s",
+                         what, config.fallback_clients)
+                cmd = switched
+                continue
         if proc.returncode == 0 or attempt == config.retries or not is_transient(proc.stderr):
             return proc
         wait = config.retry_wait * 3 ** attempt
@@ -188,7 +218,7 @@ def _run_ytdlp(cmd: list[str], config: "YtdlpConfig", what: str) -> subprocess.C
                     what, attempt + 1, config.retries + 1, wait,
                     stderr_digest(proc.stderr, 600))
         time.sleep(wait)
-    return proc
+        attempt += 1
 
 
 def friendly_error(stderr: str) -> str:
@@ -220,7 +250,7 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
         cookies_copy = dest_dir / ".cookies.txt"
         shutil.copyfile(config.cookies_file, cookies_copy)
     cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy),
-           "-f", "bestaudio/best", "--max-filesize", str(max_bytes),
+           "-f", AUDIO_FORMAT, "--max-filesize", str(max_bytes),
            "--match-filters", match,
            "--print", f"pre_process:{_LIVE_TAG}%(live_status)s",
            "-o", str(dest_dir / "audio.%(ext)s"), "--no-progress",
@@ -265,6 +295,9 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
 
 
 SECTION_PAD_S = 2.0
+# Audio only when the site offers it; else YouTube's small 360p file (18), else the smallest
+# file with sound (the fallback clients of D-062 serve only muxed HLS).
+AUDIO_FORMAT = "bestaudio/18/worst"
 SECTION_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
 
 
@@ -365,6 +398,11 @@ def probe(url: str, config: YtdlpConfig | None = None, timeout: float = 120) -> 
         t0 = time.monotonic()
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            switched = with_fallback_clients(cmd, config) if proc.returncode and is_bot_check(proc.stderr) else None
+            if switched is not None:  # the same switch a real download makes (D-062)
+                report["default_clients"] = "bot_check"
+                report["clients"] = config.fallback_clients
+                proc = subprocess.run(switched, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             report.update(status="error", message="timed out")
             return report

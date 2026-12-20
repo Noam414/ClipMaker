@@ -19,7 +19,7 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir . \
     && if [ "$WITH_YOUTUBE" = "1" ]; then \
-         pip install --no-cache-dir "yt-dlp-ejs==0.8.0" "bgutil-ytdlp-pot-provider==2.0.2"; fi \
+         pip install --no-cache-dir "bgutil-ytdlp-pot-provider==2.0.2"; fi \
     && if [ "$WITH_REFINE" = "1" ]; then pip install --no-cache-dir ".[refine]"; fi
 
 ENV CLIPMAKER_HOST=0.0.0.0 \
