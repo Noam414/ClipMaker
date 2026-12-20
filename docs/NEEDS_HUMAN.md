@@ -38,7 +38,7 @@ re-checks open items every night and moves resolved ones to the bottom.
 ## Resolved
 
 ### H-002: Oracle Cloud free server for the live website (M7, D-013) — resolved 2026-12-20
-- **Done 2026-12-20:** the owner created the server (Oracle Cloud, VM.Standard.A1.Flex, Ubuntu 24.04, pay-as-you-go account using Always Free resources) and ran `deploy/oracle/setup.sh`. Live at **https://130-61-176-207.sslip.io/** (public IP 130.61.176.207). The first real job found a render bug on ffmpeg 7+ (fixed the same day, see the 2026-12-20 log).
+- **Done 2026-12-20:** the owner created the server (Oracle Cloud, VM.Standard.A1.Flex with **4 OCPU / 24 GB**, Ubuntu 24.04, pay-as-you-go account using Always Free resources) and ran `deploy/oracle/setup.sh`. Live at **https://130-61-176-207.sslip.io/** (public IP 130.61.176.207). The first real job found a render bug on ffmpeg 7+ (fixed the same day, see the 2026-12-20 log).
 - **Updates:** `cd ~/ClipMaker && git pull && sudo deploy/oracle/setup.sh`. Logs: `sudo docker compose -f deploy/oracle/compose.yml logs -f --tail 100 clipmaker`.
 - Original steps (for a re-install):
 - **Why:** the website must run on a server so visitors don't depend on their own computers. Oracle's "Always Free" tier gives one 2-core ARM server with 12 GB RAM and 200 GB disk at no cost; the agent can't sign up or deploy for you.

@@ -78,6 +78,19 @@ open_firewall() {
   fi
 }
 
+# Kits before 2026-12-20 pinned 2 render workers and 2 recognizers (written for the 2-OCPU
+# shape), which left half of a 4-OCPU server idle. Switch the old shipped value to "auto"
+# once; any other value was chosen by the owner and is kept.
+upgrade_workers() {
+  local env="$1" key
+  for key in CLIPMAKER_RENDER_WORKERS CLIPMAKER_ASR_WORKERS; do
+    if [[ "$(env_get "$key" "$env")" == "2" ]] && ! grep -q "^# clipmaker: ${key} kept" "$env"; then
+      env_set "$key" auto "$env"
+      echo "note: ${key} was 2 (the old default for 2 cores); now auto = one per core ($(nproc 2>/dev/null || echo '?') here)"
+    fi
+  done
+}
+
 write_env() {
   local env="$HERE/.env"
   if [[ ! -f "$env" ]]; then
@@ -93,6 +106,7 @@ write_env() {
     env_set CLIPMAKER_DOMAIN "$domain" "$env"
   fi
   DOMAIN="$domain"
+  upgrade_workers "$env"
   DATA_PATH="$(env_get CLIPMAKER_DATA_PATH "$env")"
   DATA_PATH="${DATA_PATH:-/srv/clipmaker/data}"
   mkdir -p "$DATA_PATH/backups" "$DATA_PATH/secrets"

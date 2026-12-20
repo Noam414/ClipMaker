@@ -151,7 +151,8 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [x] Accurate captions on by default where faster-whisper is installed (D-064)
 - [x] Faster renders: x264 ultrafast + bicubic scaling, -26 % render time (D-065)
 - [x] Wide shots: a second look at 960 px when faces are tiny/missing; new fixture `wide_shot` (D-066)
-- [ ] Measure all of the above on the live ARM server (time to first clip and to all clips for a real 30-60 min Hebrew video); with 2 OCPUs, consider the free 4-OCPU shape (H-002 note)
+- [x] Use all 4 OCPUs of the live server: the kit pinned 2 render workers and 2 recognizers (written for the 2-OCPU shape); now `auto` = one per core, and setup.sh upgrades the old pinned 2 once
+- [ ] Measure all of the above on the live 4-OCPU ARM server (time to first clip and to all clips for a real 30-60 min Hebrew video)
 - [ ] Optional cloud transcription for "seconds, not minutes" (an OpenAI-compatible Whisper API such as Groq, key from env; needs the owner's key)
 - [ ] Hebrew "extra accurate" refine with ivrit.ai whisper-large-v3-turbo on the chosen clips, only if the server is fast enough
 

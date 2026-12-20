@@ -161,3 +161,24 @@ def test_compose_file(tmp_path):
     assert set(cfg["services"]) == {"clipmaker", "pot", "caddy"}
     assert cfg["services"]["clipmaker"]["build"]["args"]["WITH_YOUTUBE"] == "1"
     assert "ports" not in cfg["services"]["clipmaker"]
+
+
+def test_old_two_worker_default_becomes_auto(tmp_path):
+    """Kits before 2026-12-20 pinned 2 workers (2-OCPU shape); a 4-OCPU server used half its cores."""
+    env = tmp_path / ".env"
+    env.write_text("CLIPMAKER_RENDER_WORKERS=2\nCLIPMAKER_ASR_WORKERS=3\n")
+    out = _bash(f"upgrade_workers '{env}'")
+    assert "CLIPMAKER_RENDER_WORKERS was 2" in out
+    assert env.read_text() == "CLIPMAKER_RENDER_WORKERS=auto\nCLIPMAKER_ASR_WORKERS=3\n"  # 3 = owner's choice
+    assert _bash(f"upgrade_workers '{env}'") == ""  # nothing more to do
+    assert "CLIPMAKER_RENDER_WORKERS=auto" in (KIT / "env.example").read_text()
+
+
+def test_auto_workers_mean_one_per_core(monkeypatch):
+    from clipmaker.pipeline import render_workers
+    from clipmaker.transcribe import asr_workers
+
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
+    monkeypatch.setenv("CLIPMAKER_RENDER_WORKERS", "auto")
+    monkeypatch.setenv("CLIPMAKER_ASR_WORKERS", "auto")
+    assert render_workers(6) == 4 and asr_workers(50) == 4
