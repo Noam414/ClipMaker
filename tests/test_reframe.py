@@ -170,3 +170,37 @@ def test_detect_subjects_frames_group_that_fits():
     info = {}
     boxes = detect_subjects([_frame()] * 4, det, info, crop_frac=0.32)
     assert info["source"] == "group" and boxes[0].cx == 240 and boxes[0].w == 120
+
+
+def test_long_camera_path_stays_shallow_for_ffmpeg7():
+    """ffmpeg 7+ silently rejects expressions nested ~100 deep ('Failed to configure input pad
+    on Parsed_crop_0', -22); a flat a+b+c... of 100+ camera keys hit that on a real 1440p video."""
+    import math
+
+    from clipmaker.keywords import zoom_expression
+    from clipmaker.reframe import crop_expression
+
+    keys = [(10 + i * 0.2, 800 + 500 * math.sin(i / 3)) for i in range(400)]
+    expr = crop_expression(keys, 10)
+
+    def chain(s):  # the longest run of '+' inside one pair of parentheses (or at the top)
+        stack, best = [0], 0
+        for ch in s:
+            if ch == "(":
+                stack.append(0)
+            elif ch == ")":
+                stack.pop()
+            elif ch == "+":
+                stack[-1] += 1
+                best = max(best, stack[-1])
+        return best
+
+    assert chain(expr) <= 2 and chain(zoom_expression([(i, i + 0.5) for i in range(200)])) <= 2
+    assert chain("+".join(["lt(t,1)*2"] * 50)) == 49  # the old flat form
+    env = {"lt": lambda a, b: float(a < b), "gte": lambda a, b: float(a >= b)}
+    for t in (0.0, 3.1, 41.7, 79.79, 200.0):  # same values as the flat sum
+        local = t + 10
+        flat = sum(v0 + (v1 - v0) / (t1 - t0) * (local - t0) for (t0, v0), (t1, v1) in zip(keys, keys[1:])
+                   if t0 <= local < t1) if keys[0][0] <= local < keys[-1][0] else (
+            keys[0][1] if local < keys[0][0] else keys[-1][1])
+        assert eval(expr, env, {"t": t}) == pytest.approx(flat, abs=0.2)

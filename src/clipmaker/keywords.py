@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from clipmaker.highlights import NUMBER_WORDS, STRONG_WORDS
+from clipmaker.media import expr_sum
 
 # single-token strong words (multi-word phrases like "hard way" are skipped here)
 _STRONG = {w for w in STRONG_WORDS if " " not in w}
@@ -128,5 +129,5 @@ def zoom_expression(windows: list[tuple[float, float]], scale: float = PUNCH_IN_
     """ffmpeg expression of `it` (output seconds): `scale` inside the windows, else 1."""
     if not windows:
         return None
-    inside = "+".join(f"between(it,{a:.3f},{b:.3f})" for a, b in windows)
+    inside = expr_sum([f"between(it,{a:.3f},{b:.3f})" for a, b in windows])
     return f"if(gt({inside},0),{scale:g},1)"

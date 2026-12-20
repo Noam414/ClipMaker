@@ -201,4 +201,4 @@ def test_punch_ins_spaced_and_strong_only():
     assert [round(a, 1) for a, _ in wins] == [0.8, 5.6]
     assert all(0.4 <= b - a <= 2.0 for a, b in wins)
     assert zoom_expression([]) is None
-    assert zoom_expression(wins).startswith("if(gt(between(it,0.800,")
+    assert zoom_expression(wins).startswith("if(gt((between(it,0.800,")

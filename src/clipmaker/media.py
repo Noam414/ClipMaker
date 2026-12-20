@@ -8,6 +8,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def expr_sum(terms: list[str]) -> str:
+    """Join ffmpeg expression terms with '+' as a balanced tree of parentheses.
+
+    ffmpeg 7+ refuses expressions nested deeper than about 100 levels (silently: the filter
+    just fails with -22), and a flat `a+b+c+...` counts one level per term there. Balanced,
+    400 terms are 9 levels deep.
+    """
+    if not terms:
+        return "0"
+    if len(terms) == 1:
+        return terms[0]
+    mid = len(terms) // 2
+    return f"({expr_sum(terms[:mid])})+({expr_sum(terms[mid:])})"
+
+
 class MediaError(RuntimeError):
     pass
 

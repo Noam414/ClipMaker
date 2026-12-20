@@ -24,7 +24,7 @@ from typing import Callable
 
 import numpy as np
 
-from clipmaker.media import MediaError, require_tool
+from clipmaker.media import MediaError, expr_sum, require_tool
 from clipmaker.render import OUT_H, OUT_W, Crop
 
 log = logging.getLogger(__name__)
@@ -328,7 +328,7 @@ def crop_expression(keys: list[tuple[float, float]], t0: float) -> str:
         slope = (vb - va) / (tb - ta) if tb > ta else 0.0
         terms.append(f"gte(t,{ta:.3f})*lt(t,{tb:.3f})*({va:.1f}+{slope:.3f}*(t-{ta:.3f}))")
     terms.append(f"gte(t,{k[-1][0]:.3f})*{k[-1][1]:.1f}")
-    return "+".join(terms)
+    return expr_sum(terms)
 
 
 @dataclass

@@ -140,6 +140,11 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [x] Smoke test script: `scripts/smoke_live.py <url> [--video f.mp4] [--edit]` checks health, uploads, waits for the clips, checks one is a 1080x1920 MP4 with audio, optionally edits it; stdlib only, keeps the visitor cookie (tested against a local private-mode server)
 - [ ] Run the smoke test against the live site (after H-002 is done)
 
+## Found on the live server (2026-12-20)
+- [x] Render failed on a real 1440p video with ffmpeg 7+ (`Parsed_crop_0`, -22): camera-path and zoom expressions are now a balanced sum (`media.expr_sum`); render errors show ffmpeg's first lines
+- [ ] One failed clip fails the whole job and hides the clips that did render: keep the good clips, mark the job "done with N failed", show the error on the failed clip only
+- [ ] CI/VM test with ffmpeg 7+ (e.g. the imageio-ffmpeg static binary from PyPI) so version-only bugs are caught before the server
+
 ## M8: Publish to social accounts (later, after M7; D-014)
 - [ ] User accounts (builds on M6 "basic auth and multiple users")
 - [x] Connect a YouTube account, part 1 (D-057): Google OAuth with PKCE and state cookie, channel name, encrypted tokens, revoke on disconnect; on when `YOUTUBE_CLIENT_ID`/`SECRET` are set (H-009)
