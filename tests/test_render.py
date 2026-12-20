@@ -78,3 +78,17 @@ def test_render_workers_and_preset_settings(monkeypatch):
     assert x264_preset() == "medium"
     monkeypatch.setenv("CLIPMAKER_X264_PRESET", "placebo; rm -rf /")
     assert x264_preset() == "superfast"
+
+
+def test_ffmpeg_error_keeps_the_cause_not_the_thread_noise():
+    from clipmaker.render import ffmpeg_error
+    err = """[Parsed_crop_1 @ 0x1] Invalid too big or non positive size for width '0' or height '1920'
+[Parsed_crop_1 @ 0x1] Failed to configure input pad on Parsed_crop_1
+[vf#0:0 @ 0x2] Error reinitializing filters!
+[vf#0:0 @ 0x2] Task finished with error code: -22 (Invalid argument)
+[vf#0:0 @ 0x2] Terminating thread with return code -22 (Invalid argument)
+[vost#0:0/libx264 @ 0x3] Could not open encoder before EOF
+[out#0/mp4 @ 0x4] Nothing was written into output file, because at least one of its streams received no packets."""
+    msg = ffmpeg_error(err)
+    assert msg.startswith("[Parsed_crop_1 @ 0x1] Invalid too big") and "Terminating" not in msg
+    assert ffmpeg_error("") == "no error output" and len(ffmpeg_error("x" * 5000)) <= 600

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -210,5 +211,19 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
-        raise MediaError(f"ffmpeg render failed: {proc.stderr.strip()[-500:]}")
+        print(f"ffmpeg render failed, full output:\n{proc.stderr}\ncommand: {cmd}", file=sys.stderr, flush=True)
+        raise MediaError(f"ffmpeg render failed: {ffmpeg_error(proc.stderr)}")
     return dst
+
+
+def ffmpeg_error(stderr: str, limit: int = 600) -> str:
+    """The useful part of ffmpeg's error output: the first lines name the cause (a filter
+    with a bad size, an unreadable stream); the last ones only say that threads stopped."""
+    lines = [ln.strip() for ln in (stderr or "").strip().splitlines() if ln.strip()]
+    if not lines:
+        return "no error output"
+    noise = ("Terminating thread", "Task finished with error", "Could not open encoder before EOF",
+             "Nothing was written into output file", "Conversion failed")
+    cause = [ln for ln in lines if not any(n in ln for n in noise)]
+    text = " | ".join((cause or lines)[:3])
+    return text if len(text) <= limit else text[:limit - 1] + "…"
