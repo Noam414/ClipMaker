@@ -57,7 +57,7 @@ All settings are environment variables; the full commented list is `.env.example
 | `CLIPMAKER_MAX_MINUTES` | 240 | longest video, uploads and links |
 | `CLIPMAKER_MAX_UPLOAD_MB` | 2048 | largest upload |
 | `CLIPMAKER_MAX_CLIPS` | by length (5–15) | clips per video |
-| `CLIPMAKER_RENDER_WORKERS` / `CLIPMAKER_ASR_WORKERS` | 2 / 2 | parallel encoders / recognizers, one per core |
+| `CLIPMAKER_RENDER_WORKERS` / `CLIPMAKER_ASR_WORKERS` | auto / auto | parallel encoders / recognizers; auto = one per CPU core (up to 4) |
 | `CLIPMAKER_REFINE` | unset | model for "Accurate captions" (`small.en` when unset) or to force it on for every job |
 | `CLIPMAKER_LLM_SCORING` + `ANTHROPIC_API_KEY` | off | optional LLM re-ranking of clips (H-004) |
 | `CLIPMAKER_YTDLP_COOKIES` / `CLIPMAKER_YTDLP_PROXY` | unset | only if YouTube keeps showing its bot check (H-007) |
