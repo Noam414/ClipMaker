@@ -1,4 +1,5 @@
 """Connected social accounts, part 1: encrypted token storage and disconnect (M8, D-056)."""
+import pytest
 from fastapi.testclient import TestClient
 
 from clipmaker import accounts as acc
@@ -173,3 +174,113 @@ def test_youtube_connect_errors_and_off_without_credentials(tmp_path, monkeypatc
     monkeypatch.delenv("YOUTUBE_CLIENT_SECRET")
     assert noam.get("/account/connections/youtube/connect").status_code == 404
     assert "still being set up" in noam.get("/account").text
+
+
+def _fake_tiktok(monkeypatch, scope="user.info.basic,video.publish", token_error=None, user_error=None):
+    calls = []
+
+    def post_form(url, form):
+        calls.append((url, dict(form)))
+        if url == oauth.TIKTOK_REVOKE:
+            return {}
+        if token_error:  # TikTok answers some errors with HTTP 200 and an `error` field
+            return {"error": token_error, "error_description": "nope"}
+        n = sum(1 for u, _ in calls if u == oauth.TIKTOK_TOKEN)
+        return {"access_token": f"act.{n}", "refresh_token": f"rft.{n}", "expires_in": 86400,
+                "refresh_expires_in": 31536000, "open_id": "open-1", "scope": scope, "token_type": "Bearer"}
+
+    def get_json(url, token):
+        calls.append((url, token))
+        if user_error:
+            return {"data": {}, "error": {"code": user_error, "message": "x"}}
+        return {"data": {"user": {"open_id": "open-1", "display_name": "noam.clips"}},
+                "error": {"code": "ok", "message": ""}}
+
+    monkeypatch.setattr(oauth, "_post_form", post_form)
+    monkeypatch.setattr(oauth, "_get_json", get_json)
+    return calls
+
+
+def _tt_env(monkeypatch):
+    _yt_env(monkeypatch)
+    monkeypatch.delenv("YOUTUBE_CLIENT_ID")
+    monkeypatch.setenv("TIKTOK_CLIENT_KEY", "awkey123")
+    monkeypatch.setenv("TIKTOK_CLIENT_SECRET", "ttsecret")
+
+
+def _tt_attempt(client, code="good-code"):
+    r = client.get("/account/connections/tiktok/connect", follow_redirects=False)
+    assert r.status_code == 303
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r.headers["location"]).query))["state"]
+    return client.get(f"/account/connections/tiktok/callback?code={code}&state={state}")
+
+
+def test_tiktok_connect_flow_stores_encrypted_tokens_and_disconnect_revokes(tmp_path, monkeypatch):
+    _tt_env(monkeypatch)
+    calls = _fake_tiktok(monkeypatch)
+    app, engine = _app(tmp_path, monkeypatch)
+    noam = TestClient(app)
+    _login(noam, "noam")
+    page = noam.get("/account").text
+    assert 'href="/account/connections/tiktok/connect"' in page
+    assert 'href="/account/connections/youtube/connect"' not in page  # YouTube app not configured
+    r = noam.get("/account/connections/tiktok/connect", follow_redirects=False)
+    loc = urllib.parse.urlsplit(r.headers["location"])
+    q = dict(urllib.parse.parse_qsl(loc.query))
+    assert f"{loc.scheme}://{loc.netloc}{loc.path}" == oauth.TIKTOK_AUTH
+    assert q["client_key"] == "awkey123" and q["response_type"] == "code" and q["state"]
+    assert q["redirect_uri"] == "https://clips.example.org/account/connections/tiktok/callback"
+    assert set(q["scope"].split(",")) == {"user.info.basic", "video.publish"}
+    assert "client_secret" not in q and "ttsecret" not in r.headers["location"]
+    assert noam.get("/account/connections/tiktok/callback?code=x&state=forged").status_code == 400
+    ok = _tt_attempt(noam)
+    assert ok.status_code == 200 and "Connected TikTok: noam.clips" in ok.text
+    exchange = [form for url, form in calls if url == oauth.TIKTOK_TOKEN][-1]
+    assert exchange == {"client_key": "awkey123", "client_secret": "ttsecret", "code": "good-code",
+                        "grant_type": "authorization_code",
+                        "redirect_uri": "https://clips.example.org/account/connections/tiktok/callback"}
+    assert (oauth.TIKTOK_USER, "act.1") in calls
+    owner = acc.owner_id("noam")
+    stored = conn.tokens(engine, app.state.token_cipher, owner, "tiktok")
+    assert stored["refresh_token"] == "rft.1" and stored["open_id"] == "open-1"
+    assert stored["expires_at"] > 0 and stored["refresh_expires_at"] > stored["expires_at"]
+    with session_factory(engine)() as s:  # never stored in plain text
+        assert all("act.1" not in row.tokens and "rft.1" not in row.tokens for row in s.query(Connection).all())
+    noam.post("/account/connections/tiktok/disconnect")
+    assert (oauth.TIKTOK_REVOKE, {"client_key": "awkey123", "client_secret": "ttsecret", "token": "act.1"}) in calls
+    assert conn.tokens(engine, app.state.token_cipher, owner, "tiktok") is None
+
+
+def test_tiktok_connect_errors(tmp_path, monkeypatch):
+    _tt_env(monkeypatch)
+    app, engine = _app(tmp_path, monkeypatch)
+    noam = TestClient(app)
+    _login(noam, "noam")
+    _fake_tiktok(monkeypatch, scope="user.info.basic")  # the user unticked posting
+    r = _tt_attempt(noam)
+    assert r.status_code == 502 and "permission to post" in r.text
+    _fake_tiktok(monkeypatch, token_error="invalid_grant")  # HTTP 200 with an error field
+    assert "refused the request (invalid_grant)" in _tt_attempt(noam).text
+    _fake_tiktok(monkeypatch, user_error="access_token_invalid")
+    assert "TikTok profile" in _tt_attempt(noam).text
+    assert "you cancelled" in noam.get("/account/connections/tiktok/callback?error=access_denied").text
+    assert conn.tokens(engine, app.state.token_cipher, acc.owner_id("noam"), "tiktok") is None
+    monkeypatch.delenv("TIKTOK_CLIENT_SECRET")
+    assert noam.get("/account/connections/tiktok/connect").status_code == 404
+
+
+def test_tiktok_refresh_rotates_tokens_and_asks_to_reconnect(monkeypatch):
+    _tt_env(monkeypatch)
+    calls = _fake_tiktok(monkeypatch)
+    now = 1_000_000.0
+    live = {"access_token": "a", "refresh_token": "r", "expires_at": now + 3600, "refresh_expires_at": now + 9e6}
+    assert oauth.refresh("tiktok", live, now=now) == (live, False)
+    fresh, changed = oauth.refresh("tiktok", dict(live, expires_at=now + 60), now=now)
+    assert changed and fresh["access_token"] == "act.1" and fresh["refresh_token"] == "rft.1"
+    assert fresh["expires_at"] == int(now) + 86400
+    assert calls[-1][1]["grant_type"] == "refresh_token" and calls[-1][1]["refresh_token"] == "r"
+    with pytest.raises(oauth.OAuthError, match="connect it again"):  # refresh token past its year
+        oauth.refresh("tiktok", dict(live, expires_at=0, refresh_expires_at=now - 1), now=now)
+    _fake_tiktok(monkeypatch, token_error="invalid_grant")  # user revoked the app in TikTok
+    with pytest.raises(oauth.OAuthError, match="connect it again"):
+        oauth.refresh("tiktok", dict(live, expires_at=0), now=now)

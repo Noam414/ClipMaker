@@ -145,7 +145,9 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [x] Connect a YouTube account, part 1 (D-057): Google OAuth with PKCE and state cookie, channel name, encrypted tokens, revoke on disconnect; on when `YOUTUBE_CLIENT_ID`/`SECRET` are set (H-009)
 - [x] Connect a YouTube account, part 2: upload a clip as a Short (YouTube Data API resumable upload), with title, description and privacy setting; refresh expired access tokens ("▶ Post to YouTube" on each clip, `posts` table, app-wide daily quota of 6, D-058)
 - [ ] Connect a YouTube account, part 3 (needs H-002/H-009): try a real upload to the owner's test channel; check the private-until-audit behaviour and the quota numbers
-- [ ] Connect a TikTok account (TikTok Content Posting API) and post a clip
+- [x] Connect a TikTok account, part 1 (D-059): Login Kit v2 OAuth (connect with `video.publish`, display name, encrypted tokens with rotation on refresh, reconnect message, revoke on disconnect); on when `TIKTOK_CLIENT_KEY`/`SECRET` are set (H-009)
+- [ ] Connect a TikTok account, part 2: post a clip (Content Posting API direct post: `creator_info/query` for allowed privacy levels and limits, `video/init` with FILE_UPLOAD chunks, poll `status/fetch`), per-user daily count, "Post to TikTok" box on each clip; tested against a fake TikTok
+- [ ] Connect a TikTok account, part 3 (needs H-002/H-009): a real post from the owner's test account
 - [x] Tokens stored encrypted, disconnect button, part 1 (D-056): `connections` table with Fernet-encrypted tokens, key rotation CLI, "Connected accounts" on the Account page with Disconnect, tokens deleted with the user
 - [x] Per-platform quota handling, part 2 (with the first real posting code): count posts per user/app per day against `connections.PLATFORMS` limits, refresh expired access tokens, revoke at the platform on disconnect (YouTube, D-057/D-058; TikTok counts per user once its posting exists)
 - [ ] NEEDS_HUMAN: developer apps, OAuth consent screen, and the platforms' app reviews/audits (until approved, posts may be private-only or limited to test users)
