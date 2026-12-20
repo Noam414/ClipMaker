@@ -20,6 +20,14 @@ tools that get yt-dlp past YouTube's "confirm you're not a bot" block on server 
 items (ARM check, image, deploy kit, guardrails), then the remaining unchecked items top-down.
 M8 and M9 are later: start them only after M7 is deployed.
 
+## M10: First clip in 15 seconds — **(owner request 2026-12-20, DO FIRST)**
+Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner allows extended research time for this milestone.
+- [ ] Night 1: measure the live server, add `time_to_first_preview_s` to the eval, answer research questions 1–3, record the design in DECISIONS.md
+- [ ] Preview first: clips play in the browser from the source with crop keyframes and live captions before their MP4 exists; MP4 render in the background
+- [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
+- [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
+- [ ] Accurate captions (refine) and scene detection off the critical path; re-measure T_first for 10/30/60-min Hebrew and English videos on the server
+
 ## M0: Foundation
 - [x] Choose the stack (backend, frontend, job queue, database) and record it in `DECISIONS.md`
 - [x] Project skeleton, dependency files, `.env.example`, a one-command local run that works on Windows
@@ -139,14 +147,6 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [x] Step-by-step guide in H-002 so the owner deploys with one command (`sudo deploy/oracle/setup.sh`)
 - [x] Smoke test script: `scripts/smoke_live.py <url> [--video f.mp4] [--edit]` checks health, uploads, waits for the clips, checks one is a 1080x1920 MP4 with audio, optionally edits it; stdlib only, keeps the visitor cookie (tested against a local private-mode server)
 - [ ] Run the smoke test against the live site (H-002 done 2026-12-20: https://130-61-176-207.sslip.io/)
-
-## M10: First clip in 15 seconds — **(owner request 2026-12-20, DO FIRST)**
-Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner allows extended research time for this milestone.
-- [ ] Night 1: measure the live server, add `time_to_first_preview_s` to the eval, answer research questions 1–3, record the design in DECISIONS.md
-- [ ] Preview first: clips play in the browser from the source with crop keyframes and live captions before their MP4 exists; MP4 render in the background
-- [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
-- [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
-- [ ] Accurate captions (refine) and scene detection off the critical path; re-measure T_first for 10/30/60-min Hebrew and English videos on the server
 
 ## Found on the live server (2026-12-20)
 - [x] Render failed on a real 1440p video with ffmpeg 7+ (`Parsed_crop_0`, -22): camera-path and zoom expressions are now a balanced sum (`media.expr_sum`); render errors show ffmpeg's first lines
