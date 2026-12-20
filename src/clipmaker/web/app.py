@@ -441,7 +441,8 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     @app.post("/api/clips/{clip_id}/post/{platform}", status_code=202)
     def post_clip(clip_id: int, platform: str, request: Request, title: str = Body(""),
-                  description: str = Body(""), privacy: str = Body("private")) -> dict:
+                  description: str = Body(""), privacy: str = Body("private"),
+                  allow_comments: bool = Body(True)) -> dict:
         """Post a finished clip to the signed-in user's connected channel (M8 part 2, D-058)."""
         if request.state.user is None:
             raise HTTPException(401, "Sign in to post clips to your accounts.")
@@ -462,12 +463,45 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                 raise HTTPException(409, "Wait until this clip has been re-rendered.")
             video = project_dir(settings.data_dir, p.id) / clip.file
             title = title.strip() or clip.title or p.name
+            options = {"duration_s": max(0.0, clip.end - clip.start), "allow_comments": allow_comments}
         try:
             post_id = posting.create(engine, cipher, request.state.visitor, clip_id, platform, title, privacy)
         except posting.PostError as exc:
             raise HTTPException(exc.status, str(exc)) from None
-        app.state.post_runner(engine, cipher, post_id, video, description)
+        app.state.post_runner(engine, cipher, post_id, video, description, options)
         return {"post_id": post_id}
+
+    @app.get("/api/connections/tiktok/creator")
+    def tiktok_creator(request: Request) -> dict:
+        """What TikTok lets this creator post right now (D-061): the post box asks before showing choices."""
+        from clipmaker import oauth, tiktok
+
+        if request.state.user is None:
+            raise HTTPException(401, "Sign in to post clips to your accounts.")
+        owner = request.state.visitor
+        tokens = conn.tokens(engine, cipher, owner, "tiktok")
+        if tokens is None:
+            raise HTTPException(409, "Connect your TikTok account on the Account page first.")
+        try:
+            for attempt in (1, 2):
+                if attempt == 2:
+                    tokens = {**tokens, "expires_at": 0}
+                tokens, changed = oauth.refresh("tiktok", tokens)
+                if changed:
+                    conn.update_tokens(engine, cipher, owner, "tiktok", tokens)
+                try:
+                    info = tiktok.creator_info(tokens["access_token"])
+                    break
+                except tiktok.TokenExpired:
+                    if attempt == 2:
+                        raise
+        except (oauth.OAuthError, tiktok.UploadError) as exc:
+            msg = str(exc)
+            raise HTTPException(502, msg[:1].upper() + msg[1:]) from None
+        return {"nickname": info.nickname, "comment_disabled": info.comment_disabled,
+                "max_duration_s": info.max_duration_s,
+                "privacy": [{"value": tiktok.PRIVACY_SHORT[o], "label": tiktok.PRIVACY_LABELS[o]}
+                            for o in info.privacy_options]}
 
     @app.get("/api/posts/{post_id}")
     def post_status(post_id: int, request: Request) -> dict:
@@ -532,15 +566,17 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             delete_in = (f"{int(left // 3600)} h" if left >= 3600 else f"{max(1, int(left // 60))} min") if keep else ""
             editing = {j.options["edit"]["clip_row"]: j.id for j in p.jobs
                        if is_edit_job(j) and j.status in ("queued", "running")}
-            youtube = None
+            youtube = tiktok = None
             if request.state.user is not None and p.owner == request.state.visitor:
-                youtube = next((c for c in conn.statuses(engine, cipher, request.state.visitor)
-                                if c.platform == "youtube" and c.connected and not c.broken), None)
-            posts = posting.for_clips(engine, request.state.visitor, [c.id for c in clips]) if youtube else {}
+                linked = {c.platform: c for c in conn.statuses(engine, cipher, request.state.visitor)
+                          if c.connected and not c.broken}
+                youtube, tiktok = linked.get("youtube"), linked.get("tiktok")
+            posts = (posting.for_clips(engine, request.state.visitor, [c.id for c in clips])
+                     if youtube or tiktok else {})
             return TEMPLATES.TemplateResponse(request, "project.html",
                                               {"project": p, "job": job, "clips": clips, "editing": editing,
                                                "keep_hours": keep, "delete_in": delete_in,
-                                               "youtube": youtube, "posts": posts})
+                                               "youtube": youtube, "tiktok": tiktok, "posts": posts})
 
     def _safe_next(nxt: str) -> str:
         # Only same-site paths: "/x" but never "//evil.example" or "/\\evil".

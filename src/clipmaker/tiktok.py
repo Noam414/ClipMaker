@@ -41,6 +41,14 @@ MAX_RETRIES = 5
 STATUS_POLLS = 30
 STATUS_WAIT = 4  # seconds between status polls
 CAPTION_MAX = 2200  # characters, TikTok's limit for the post caption (title)
+# The `posts.privacy` column keeps a short name; TikTok's API uses the long one.
+PRIVACY_SHORT = {
+    "PUBLIC_TO_EVERYONE": "public",
+    "MUTUAL_FOLLOW_FRIENDS": "friends",
+    "FOLLOWER_OF_CREATOR": "followers",
+    "SELF_ONLY": "private",
+}
+PRIVACY_LONG = {v: k for k, v in PRIVACY_SHORT.items()}
 PRIVACY_LABELS = {
     "PUBLIC_TO_EVERYONE": "Everyone",
     "MUTUAL_FOLLOW_FRIENDS": "Friends",

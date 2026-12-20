@@ -73,10 +73,10 @@
       </details>
       {% endif %}
       {% if youtube and job and job.status == "done" and c.file %}
-      {% set mine = posts.get(c.id, []) %}
+      {% set mine = posts.get(c.id, [])|selectattr("platform", "equalto", "youtube")|list %}
       {% set live = mine|selectattr("status", "in", ["queued", "uploading"])|first %}
       <details class="editbox postbox"{% if live %} open{% endif %}><summary>▶ Post to YouTube</summary>
-        <form class="post" data-clip="{{ c.id }}" data-post="{{ live.id if live else '' }}">
+        <form class="post" data-clip="{{ c.id }}" data-platform="youtube" data-label="YouTube" data-post="{{ live.id if live else '' }}">
           <p class="hint">To <b dir="auto">{{ youtube.account }}</b> as a Short.</p>
           <label>Title<input name="title" dir="auto" maxlength="100" value="{{ c.title }}"></label>
           <label>Description<textarea name="description" dir="auto" maxlength="4900">{{ c.text }}</textarea></label>
@@ -89,6 +89,24 @@
           <div class="status" role="status"></div>
         </form>
         {% for p in mine if p.status == "done" %}<p class="posted">✅ Posted ({{ p.privacy }}): <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url }}</a></p>{% endfor %}
+      </details>
+      {% endif %}
+      {% if tiktok and job and job.status == "done" and c.file %}
+      {% set mine = posts.get(c.id, [])|selectattr("platform", "equalto", "tiktok")|list %}
+      {% set live = mine|selectattr("status", "in", ["queued", "uploading"])|first %}
+      <details class="editbox postbox tiktokbox"{% if live %} open{% endif %}><summary>♪ Post to TikTok</summary>
+        <form class="post" data-clip="{{ c.id }}" data-platform="tiktok" data-label="TikTok" data-seconds="{{ '%.0f'|format(c.end - c.start) }}" data-post="{{ live.id if live else '' }}">
+          <p class="hint creator">To <b dir="auto">{{ tiktok.account }}</b> on TikTok.</p>
+          <label>Caption<textarea name="title" dir="auto" maxlength="2200">{{ c.title }}</textarea></label>
+          <label>Who can watch<select name="privacy" required>
+            <option value="" selected disabled>Loading TikTok's options…</option>
+          </select></label>
+          <label class="tick"><input type="checkbox" name="allow_comments" checked> Allow comments</label>
+          <p class="hint">By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>. TikTok may take a few minutes to process the video.</p>
+          <button class="btn blue" type="submit" disabled>Post to TikTok</button>
+          <div class="status" role="status"></div>
+        </form>
+        {% for p in mine if p.status == "done" %}<p class="posted">✅ Posted to TikTok ({{ p.privacy }}). Open the TikTok app to see it.</p>{% endfor %}
       </details>
       {% endif %}
     </article>
@@ -135,7 +153,46 @@
       watch(form, j.job_id);
     });
   });
-  // Post a clip to YouTube (M8, D-058): start the upload, then poll the post until it's done.
+  // TikTok (D-061): ask TikTok what this creator may post before showing the choices; the user
+  // must pick who can watch (TikTok's rules: no default).
+  let creator = null;
+  async function loadCreator(form) {
+    const sel = form.querySelector("select[name=privacy]"), status = form.querySelector(".status");
+    const btn = form.querySelector("button");
+    try {
+      creator = creator || (async () => {
+        const r = await fetch("/api/connections/tiktok/creator");
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || `Error ${r.status}`);
+        return j;
+      })();
+      const info = await creator;
+      form.querySelector(".creator b").textContent = info.nickname || form.querySelector(".creator b").textContent;
+      sel.innerHTML = '<option value="" selected disabled>Choose…</option>' +
+        info.privacy.map(o => `<option value="${o.value}">${o.label}</option>`).join("");
+      if (info.comment_disabled) {
+        const box = form.querySelector("input[name=allow_comments]");
+        box.checked = false; box.disabled = true;
+        box.parentElement.title = "Comments are turned off in your TikTok settings";
+      }
+      if (info.max_duration_s && Number(form.dataset.seconds) > info.max_duration_s) {
+        status.className = "status err";
+        status.textContent = `This clip is longer than TikTok allows for your account (${info.max_duration_s} s).`;
+        return;
+      }
+      if (!form.dataset.post) btn.disabled = false;
+    } catch (e) {
+      creator = null;
+      status.className = "status err";
+      status.textContent = e.message;
+    }
+  }
+  document.querySelectorAll("details.tiktokbox").forEach(d => {
+    const form = d.querySelector("form.post");
+    if (d.open) { form.dataset.loaded = "1"; loadCreator(form); }
+    d.addEventListener("toggle", () => { if (d.open && !form.dataset.loaded) { form.dataset.loaded = "1"; loadCreator(form); } });
+  });
+  // Post a clip (M8, D-058): start the upload, then poll the post until it's done.
   function watchPost(form, postId) {
     const btn = form.querySelector("button"), status = form.querySelector(".status");
     btn.disabled = true;
@@ -150,7 +207,7 @@
         status.textContent = "Posting failed: " + (p.error || "");
         return;
       }
-      status.textContent = `Uploading to YouTube… ${Math.round(p.progress * 100)} %`;
+      status.textContent = `Uploading to ${form.dataset.label}… ${Math.round(p.progress * 100)} %`;
       setTimeout(poll, 2000);
     })();
   }
@@ -159,8 +216,9 @@
     form.addEventListener("submit", async ev => {
       ev.preventDefault();
       const f = new FormData(form), status = form.querySelector(".status");
-      const body = {title: f.get("title"), description: f.get("description"), privacy: f.get("privacy")};
-      const r = await fetch(`/api/clips/${form.dataset.clip}/post/youtube`, {method: "POST",
+      const body = {title: f.get("title"), description: f.get("description") || "", privacy: f.get("privacy")};
+      if (form.dataset.platform === "tiktok") body.allow_comments = f.get("allow_comments") === "on";
+      const r = await fetch(`/api/clips/${form.dataset.clip}/post/${form.dataset.platform}`, {method: "POST",
         headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {

@@ -33,7 +33,11 @@ def test_no_external_loads():
     """Nothing phones home: no stylesheet, script, font or image from another host."""
     for path in [*(WEB / "templates").glob("*.html"), *(WEB / "static").rglob("*.css")]:
         text = path.read_text(encoding="utf-8")
-        assert not re.search(r'(src|href)="(https?:)?//', text.replace('href="https://github.com/jdecked/twemoji"', "")), path
+        # Links the user clicks (credits, TikTok's required consent page) are not loads.
+        for link in ('href="https://github.com/jdecked/twemoji"',
+                     'href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"'):
+            text = text.replace(link, "")
+        assert not re.search(r'(src|href)="(https?:)?//', text), path
         assert not re.search(r"url\(\s*['\"]?(https?:)?//", text), path
         assert "@import url(\"fonts/" in text or "@import" not in text, path
 

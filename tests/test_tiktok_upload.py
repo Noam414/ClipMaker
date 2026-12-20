@@ -190,3 +190,87 @@ def test_chunk_plan_follows_tiktok_rules():
     assert tiktok.chunk_plan(25 * mb, 10 * mb) == (10 * mb, 2)  # last chunk takes 15 MB
     assert tiktok.chunk_plan(25 * mb, 1 * mb) == (5 * mb, 5)  # clamped to the 5 MB minimum
     assert tiktok.chunk_plan(8 * mb, 10 * mb) == (8 * mb, 1)
+
+
+# --- The posting flow and the project page (part 2b, D-061) -------------------------------------
+from fastapi.testclient import TestClient  # noqa: E402
+
+from clipmaker import accounts as acc  # noqa: E402
+from clipmaker import connections as conn  # noqa: E402
+from clipmaker import oauth, posting  # noqa: E402
+from clipmaker.store import Post, session_factory  # noqa: E402
+
+from test_accounts import _app, _login  # noqa: E402
+from test_youtube_upload import _done_project  # noqa: E402
+
+
+def _tt_web(tmp_path, monkeypatch):
+    monkeypatch.setenv("TIKTOK_CLIENT_KEY", "k")
+    monkeypatch.setenv("TIKTOK_CLIENT_SECRET", "s")
+    app, engine = _app(tmp_path, monkeypatch)
+    app.state.post_runner = posting.run  # synchronous in tests
+    noam = TestClient(app)
+    _login(noam, "noam")
+    return app, engine, noam
+
+
+def test_post_clip_to_tiktok_with_chosen_privacy(tmp_path, monkeypatch):
+    app, engine, noam = _tt_web(tmp_path, monkeypatch)
+    pid, cid = _done_project(app, noam)
+    assert "Post to TikTok" not in noam.get(f"/projects/{pid}").text  # not connected yet
+    assert noam.get("/api/connections/tiktok/creator").status_code == 409
+    owner = acc.owner_id("noam")
+    conn.save(engine, app.state.token_cipher, owner, "tiktok", "noam.clips",
+              {"access_token": "old", "refresh_token": "r", "expires_at": 0})
+    page = noam.get(f"/projects/{pid}").text
+    assert "Post to TikTok" in page and "Post to YouTube" not in page and "Music Usage Confirmation" in page
+    monkeypatch.setattr(oauth, "_post_form", lambda url, form: {
+        "access_token": "fresh", "refresh_token": "r2", "expires_in": 86400, "scope": "video.publish"})
+    monkeypatch.setattr(tiktok, "creator_info", lambda token: tiktok.CreatorInfo(
+        "Noam", ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], comment_disabled=True, max_duration_s=600))
+    info = noam.get("/api/connections/tiktok/creator").json()
+    assert info == {"nickname": "Noam", "comment_disabled": True, "max_duration_s": 600,
+                    "privacy": [{"value": "public", "label": "Everyone"}, {"value": "private", "label": "Only me"}]}
+    assert conn.tokens(engine, app.state.token_cipher, owner, "tiktok")["refresh_token"] == "r2"  # rotated, saved
+    uploads = []
+
+    def fake_upload(token, video, caption, privacy, duration_s=None, allow_comments=True, progress=None):
+        uploads.append((token, video.name, caption, privacy, allow_comments, duration_s > 0))
+        progress(0.5)
+        return tiktok.Posted("v_pub_1", "PUBLISH_COMPLETE")
+    monkeypatch.setattr(tiktok, "upload", fake_upload)
+    assert noam.post(f"/api/clips/{cid}/post/tiktok", json={"privacy": "unlisted"}).status_code == 400
+    r = noam.post(f"/api/clips/{cid}/post/tiktok",
+                  json={"title": "Big idea #ai", "description": "more", "privacy": "public", "allow_comments": False})
+    assert r.status_code == 202, r.text
+    st = noam.get(f"/api/posts/{r.json()['post_id']}").json()
+    assert st["status"] == "done" and st["platform"] == "tiktok" and st["privacy"] == "public"
+    assert uploads == [("fresh", "clip_01.mp4", "Big idea #ai\n\nmore", "PUBLIC_TO_EVERYONE", False, True)]
+    assert "Posted to TikTok (public)" in noam.get(f"/projects/{pid}").text
+    dana = TestClient(app)
+    _login(dana, "dana")
+    assert dana.post(f"/api/clips/{cid}/post/tiktok", json={"privacy": "private"}).status_code == 404
+
+
+def test_tiktok_daily_count_is_per_user_and_errors_show(tmp_path, monkeypatch):
+    app, engine, noam = _tt_web(tmp_path, monkeypatch)
+    pid, cid = _done_project(app, noam)
+    owner = acc.owner_id("noam")
+    conn.save(engine, app.state.token_cipher, owner, "tiktok", "n", {"access_token": "a", "expires_at": 4e9})
+
+    def refuse(*a, **k):
+        raise tiktok.UploadError("until TikTok approves ClipMaker, it can only post to private TikTok accounts")
+    monkeypatch.setattr(tiktok, "upload", refuse)
+    r = noam.post(f"/api/clips/{cid}/post/tiktok", json={"privacy": "private"})
+    st = noam.get(f"/api/posts/{r.json()['post_id']}").json()
+    assert st["status"] == "failed" and st["error"].startswith("Until TikTok approves")
+    with session_factory(engine)() as s:  # 15 posts by someone else don't count against noam
+        s.add_all([Post(owner="other", clip_id=999, platform="tiktok", status="done") for _ in range(15)])
+        s.commit()
+    monkeypatch.setattr(tiktok, "upload", lambda *a, **k: tiktok.Posted("p", "PUBLISH_COMPLETE"))
+    assert noam.post(f"/api/clips/{cid}/post/tiktok", json={"privacy": "private"}).status_code == 202
+    with session_factory(engine)() as s:
+        s.add_all([Post(owner=owner, clip_id=999, platform="tiktok", status="done") for _ in range(14)])
+        s.commit()
+    r = noam.post(f"/api/clips/{cid}/post/tiktok", json={"privacy": "private"})
+    assert r.status_code == 429 and "You can post 15 videos to TikTok a day" in r.json()["detail"]
