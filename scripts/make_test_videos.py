@@ -543,6 +543,20 @@ def main() -> None:
             "notes": "Input is already vertical; output should keep full frame.",
         }
 
+        # 2b. Wide 1440p shot with a small face walking across (D-066): at 480 px analysis the
+        # face was too small to detect, so the crop stayed centred and lost it.
+        wav, dur, segs, dead = synth_speech(PORTRAIT_EN, "en-us", tmp, speed=175)
+        talking_head("wide_shot", out, wav, dur, 2560, 1440, 86, 110,
+                     f"500+1500*t/{dur:.3f}", "560", text_ok)
+        manifest["fixtures"]["wide_shot"] = {
+            "file": "wide_shot.mp4", "language": "en", "duration": dur,
+            "width": 2560, "height": 1440, "speech_segments": segs, "dead_air": dead,
+            "scene_cuts": [],
+            "face_box_size": [86, 110],
+            "face_track": face_track(dur, lambda t, d=dur: 500 + 1500 * t / d, lambda t: 560),
+            "notes": "Wide shot, small face (110 px of 1440) walking left to right: the crop must follow it.",
+        }
+
         # 3. Hebrew speech: right-to-left captions must render correctly.
         wav, dur, segs, dead = synth_speech(HEBREW, "he", tmp, speed=150)
         talking_head("hebrew_talk", out, wav, dur, 1920, 1080, 220, 280,

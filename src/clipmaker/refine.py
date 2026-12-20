@@ -23,14 +23,20 @@ DEFAULT_MODEL = "small.en"  # D-047: WER 0.038 and word times within ~0.04 s on 
 
 def refine_model(override: str | bool | None = None) -> str | None:
     """The model for the refine pass: a per-job choice (`True` = the configured or default
-    model, `False` = off) wins over `CLIPMAKER_REFINE`."""
+    model, `False` = off) wins over `CLIPMAKER_REFINE`. Without either, accurate captions are
+    the default wherever faster-whisper is installed (D-064); `CLIPMAKER_REFINE=0` turns that off."""
     value = os.environ.get("CLIPMAKER_REFINE", "").strip()
-    env = None if value.lower() in ("", "0", "off", "false", "no") else value
+    off = value.lower() in ("0", "off", "false", "no")
+    env = None if off or not value else value
     if override is False:
         return None
     if override is True:
         return env or DEFAULT_MODEL
-    return override or env
+    if override:
+        return override
+    if off:
+        return None
+    return env or (DEFAULT_MODEL if available() else None)
 
 
 def available() -> bool:

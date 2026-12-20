@@ -73,11 +73,11 @@ def test_render_workers_and_preset_settings(monkeypatch):
     monkeypatch.setenv("CLIPMAKER_RENDER_WORKERS", "junk")
     assert 1 <= render_workers(5) <= 4
     monkeypatch.delenv("CLIPMAKER_X264_PRESET", raising=False)
-    assert x264_preset() == "superfast"
+    assert x264_preset() == "ultrafast"
     monkeypatch.setenv("CLIPMAKER_X264_PRESET", "Medium")
     assert x264_preset() == "medium"
     monkeypatch.setenv("CLIPMAKER_X264_PRESET", "placebo; rm -rf /")
-    assert x264_preset() == "superfast"
+    assert x264_preset() == "ultrafast"
 
 
 def test_ffmpeg_error_keeps_the_cause_not_the_thread_noise():

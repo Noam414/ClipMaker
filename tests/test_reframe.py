@@ -204,3 +204,24 @@ def test_long_camera_path_stays_shallow_for_ffmpeg7():
                    if t0 <= local < t1) if keys[0][0] <= local < keys[-1][0] else (
             keys[0][1] if local < keys[0][0] else keys[-1][1])
         assert eval(expr, env, {"t": t}) == pytest.approx(flat, abs=0.2)
+
+
+def test_wide_shots_get_a_sharper_second_look():
+    """D-066: tiny or missing faces in a wide source trigger sampling at DETAIL_W."""
+    from clipmaker.reframe import Box, needs_detail
+
+    class Det:
+        available = True
+
+        def __init__(self, faces):
+            self.faces = faces
+
+        def detect(self, frame):
+            return self.faces
+
+    frames = [np.zeros((270, 480, 3), np.uint8)] * 16
+    assert needs_detail(frames, Det([Box(100, 100, 15, 19)]), src_w=2560)  # tiny faces
+    assert needs_detail(frames, Det([]), src_w=2560)  # none found
+    assert not needs_detail(frames, Det([Box(100, 100, 60, 80)]), src_w=2560)  # close-up: fine
+    assert not needs_detail(frames, Det([]), src_w=1080)  # small source: 960 adds nothing
+    assert not needs_detail(frames, None, src_w=2560)

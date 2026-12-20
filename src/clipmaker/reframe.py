@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 
 SAMPLE_FPS = 4.0
 ANALYSIS_W = 480
+# D-066: a second, sharper look when the first one finds faces missing or tiny (a wide studio
+# shot of a 1440p source: ~100 px faces are ~19 px at 480 wide, where YuNet misses many).
+DETAIL_W = 960
+SMALL_FACE_PX = 28  # median face height (analysis pixels) below which faces count as tiny
 SMOOTH_SIGMA_S = 0.5
 FACE_MIN_SHARE = 0.2  # share of samples with a YuNet face needed to trust faces only
 
@@ -44,10 +48,10 @@ class Box:
 
 
 def sample_frames(src: Path, start: float, end: float, src_w: int, src_h: int,
-                  fps: float = SAMPLE_FPS) -> tuple[list[float], list[np.ndarray], float]:
-    """Return (source times, BGR frames, scale) for [start, end) at `fps`, downscaled."""
+                  fps: float = SAMPLE_FPS, width: int = ANALYSIS_W) -> tuple[list[float], list[np.ndarray], float]:
+    """Return (source times, BGR frames, scale) for [start, end) at `fps`, downscaled to `width`."""
     ffmpeg = require_tool("ffmpeg")
-    scale = min(1.0, ANALYSIS_W / src_w)
+    scale = min(1.0, width / src_w)
     w, h = int(round(src_w * scale / 2) * 2), int(round(src_h * scale / 2) * 2)
     cmd = [ffmpeg, "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}",
            "-vf", f"fps={fps},scale={w}:{h}", "-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
@@ -336,7 +340,7 @@ class Reframe:
     crop: Crop                       # w/h fixed; x/y are the first keyframe
     keys: list[tuple[float, float]]  # (source time, offset on the moving axis)
     axis: str                        # "x", "y" or "" (static)
-    source: str = "none"             # "face", "speakers" (+"+voice", D-037), "group", "skin" or "none"
+    source: str = "none"             # "face", "speakers" (+"+voice", D-037), "group", "skin" or "none"; "+detail" = sampled at DETAIL_W (D-066)
     panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
 
     @property
@@ -409,6 +413,19 @@ def split_panels(tracks: list[list[Box | None]], times: list[float], scale: floa
     return panels
 
 
+def needs_detail(frames: list[np.ndarray], detector: FaceDetector | None, src_w: int,
+                 probes: int = 8) -> bool:
+    """Whether to sample again at DETAIL_W: the source is much wider than the analysis frames
+    and a few probe frames show faces in under half of them, or only tiny faces."""
+    if not frames or detector is None or not detector.available or src_w < DETAIL_W * 1.25:
+        return False
+    step = max(1, len(frames) // probes)
+    found = [detector.detect(f) for f in frames[::step][:probes]]
+    heights = [b.h for faces in found for b in faces]
+    seen = sum(1 for faces in found if faces)
+    return seen < len(found) / 2 or (bool(heights) and float(np.median(heights)) < SMALL_FACE_PX)
+
+
 def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
                  cuts: list[float] = (), detector: FaceDetector | None = None,
                  layout: str = "single", audio_speakers: bool = True) -> Reframe:
@@ -420,9 +437,12 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
     if not axis:
         return Reframe(base, [(start, 0.0)], "")
     times, frames, scale = sample_frames(src, start, end, src_w, src_h)
+    info: dict = {}
+    if needs_detail(frames, detector, src_w):
+        times, frames, scale = sample_frames(src, start, end, src_w, src_h, width=DETAIL_W)
+        info["detail"] = True
     if not frames:
         return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
-    info: dict = {}
     frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
     voices = None
     if audio_speakers:
@@ -445,5 +465,6 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
     offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
     keys = _path_keys(start, end, times, offs, cuts)
     found = any(b is not None for b in boxes)
-    source = info.get("source", "none") + ("+voice" if info.get("audio") else "")
+    source = (info.get("source", "none") + ("+voice" if info.get("audio") else "")
+              + ("+detail" if info.get("detail") else ""))
     return Reframe(base, keys, axis, source if found else "none")

@@ -197,7 +197,10 @@ def _process(argv: list[str]) -> int:
                              "pre-scan keeps the best ~40%%; or CLIPMAKER_THOROUGH=1)")
     parser.add_argument("--refine", nargs="?", const=True, default=None, metavar="MODEL",
                         help="re-transcribe the chosen clips with faster-whisper for accurate captions "
-                             "(default model small.en; needs pip install \".[refine]\"; or CLIPMAKER_REFINE)")
+                             "(default model small.en; needs pip install \".[refine]\"; or CLIPMAKER_REFINE). "
+                             "On by default when faster-whisper is installed (D-064)")
+    parser.add_argument("--no-refine", dest="refine", action="store_const", const=False,
+                        help="skip the accurate-captions pass (a few seconds faster per clip)")
     parser.add_argument("--keep-pauses", action="store_true", help="don't shorten long pauses")
     parser.add_argument("--caption-style", choices=["basic", "bold", "box", "pop"], default="bold",
                         help="caption look; all but 'basic' highlight the spoken word")

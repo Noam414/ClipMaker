@@ -145,6 +145,16 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [ ] One failed clip fails the whole job and hides the clips that did render: keep the good clips, mark the job "done with N failed", show the error on the failed clip only
 - [ ] CI/VM test with ffmpeg 7+ (e.g. the imageio-ffmpeg static binary from PyPI) so version-only bugs are caught before the server
 
+## Owner requests 2026-12-20: YouTube without help, follow the speaker, accurate captions by default, much faster
+- [x] YouTube from datacenter IPs without cookies: switch to the tv/web_embedded clients on a bot check; matching yt-dlp-ejs solver (D-062)
+- [x] Hebrew transcription: ivrit.ai Zipformer2 (WER 1.045 -> 0.196 on real Hebrew, 9x faster), real word times, FLEURS Hebrew eval `scripts/eval_hebrew.py` (D-063)
+- [x] Accurate captions on by default where faster-whisper is installed (D-064)
+- [x] Faster renders: x264 ultrafast + bicubic scaling, -26 % render time (D-065)
+- [x] Wide shots: a second look at 960 px when faces are tiny/missing; new fixture `wide_shot` (D-066)
+- [ ] Measure all of the above on the live ARM server (time to first clip and to all clips for a real 30-60 min Hebrew video); with 2 OCPUs, consider the free 4-OCPU shape (H-002 note)
+- [ ] Optional cloud transcription for "seconds, not minutes" (an OpenAI-compatible Whisper API such as Groq, key from env; needs the owner's key)
+- [ ] Hebrew "extra accurate" refine with ivrit.ai whisper-large-v3-turbo on the chosen clips, only if the server is fast enough
+
 ## M8: Publish to social accounts (later, after M7; D-014)
 - [ ] User accounts (builds on M6 "basic auth and multiple users")
 - [x] Connect a YouTube account, part 1 (D-057): Google OAuth with PKCE and state cookie, channel name, encrypted tokens, revoke on disconnect; on when `YOUTUBE_CLIENT_ID`/`SECRET` are set (H-009)

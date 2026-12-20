@@ -12,6 +12,25 @@ Template:
 - How to reverse:
 ```
 
+## D-066: Reframing wide shots: a second look at 960 px when faces are missing or tiny (2026-12-20)
+- Decision: `reframe.plan_reframe` samples frames at 480 px wide as before, then probes 8 of them; if the source is at least 1200 px wide and faces show in under half of the probes, or their median height is under 28 analysis pixels, the clip is sampled again at `DETAIL_W` = 960 px and analysed there (`needs_detail`). The plan's source gets "+detail". New fixture `wide_shot`: 2560x1440, a 110-px face walking across the frame.
+- Found: the owner's first real video was a 1440p studio show. A 100-140 px face in a 2560-wide frame is ~20-26 px at 480 wide, where YuNet mostly misses; the crop then stays centred ("follow-x:none") and the face is inside it only 41-44 % of the time. With the second look: found every time, inside the crop 100 % (also `wide_shot` face_inside_rate 1.0 in the eval).
+- Alternatives considered: always analysing at 960 (reframe time per clip almost doubled on close-ups: 16.6 -> 30.7 s summed over long_talk's 5 clips, for no gain there); tiling the frame for the detector (more code, same effect).
+- Why: wide shots get the resolution they need; close-ups (most clips) cost nothing extra.
+- How to reverse: set `reframe.DETAIL_W = ANALYSIS_W` (480) or make `needs_detail` return False.
+
+## D-065: Faster rendering: x264 ultrafast and bicubic scaling by default (2026-12-20)
+- Decision: `CLIPMAKER_X264_PRESET` defaults to `ultrafast` (was `superfast`, M5.5) and the crop -> output scale uses `bicubic` (was `lanczos`; emoji overlays keep lanczos).
+- Measured (28-s clip from a 1440p source, one render): superfast + lanczos 7.3 s; bicubic 6.5 s (SSIM 0.9996 against it); ultrafast + bicubic 5.2 s (-29 %, SSIM 0.9994; file 6.4 MB instead of 2.9 MB, ~1.9 Mbit/s at 1080x1920). In the eval, long_talk's render stage went 26.3 -> 19.4 s.
+- Why: the difference can't be seen, social platforms re-encode uploads anyway, and clips are deleted from the public server after 24 h, so the bigger files cost little.
+- How to reverse: `CLIPMAKER_X264_PRESET=superfast`; `render.SCALE_FLAGS = "lanczos"`.
+
+## D-064: Accurate captions are the default wherever faster-whisper is installed (2026-12-20)
+- Decision: owner request ("accurate subtitles should be the standard"). `refine.refine_model()` with no per-job choice and no `CLIPMAKER_REFINE` now returns `small.en` when faster-whisper is installed (the Oracle kit installs it, `WITH_REFINE=1`); `CLIPMAKER_REFINE=0` turns the default off. The web toggle "🎯 Accurate captions" starts ticked; unticking sends `accurate=false` (the API's `accurate` is now true/false/unset). CLI: `--no-refine`. Hebrew needs no second pass: its main model is already the accurate one (D-063), and the English-only refine model skips it.
+- Measured (eval, English fixtures): clip caption WER 0.269 -> 0.140; cost on long_talk (11 min, 5 clips) about +19 s on this VM.
+- Alternatives considered: keeping it opt-in (the owner asked for the default); a Hebrew refine with ivrit.ai's whisper-large-v3-turbo (WER 0.150 vs Zipformer's 0.196, but 24x slower; worth it only on a faster server).
+- How to reverse: `CLIPMAKER_REFINE=0` on the server, or untick the toggle per video.
+
 ## D-063: Hebrew speech recognition: ivrit.ai's Zipformer2 transducer (sherpa-onnx), with real word times; a real-speech Hebrew eval (2026-12-20)
 - Decision: Hebrew audio (`language == "he"`) is transcribed by `zipformer2-66m-streaming-he` (Yakov Kolani's model, mirrored by ivrit.ai; **CC-BY-4.0**, attribution in README and the site footer), int8 sherpa-onnx export (~72 MB) downloaded at runtime from huggingface.co (open since H-001). It runs as a streaming transducer per VAD chunk (`transcribe.decode_transducer`), and its token emission times become word times (`words_from_tokens`; shifted back by its measured 0.25 s emission lag), instead of times spread by word length. `CLIPMAKER_HE_ENGINE=whisper` restores the old path. Whisper streams also get raised per-stream token caps (24 tokens/s, 440 context): sherpa-onnx's default of 6 tokens/s cut real Hebrew mid-sentence ("decode stopped at the token limit" on the live server). The transcript cache key includes the Hebrew engine and an `ASR_VERSION`. New `scripts/eval_hebrew.py` measures WER/speed on Google FLEURS he_il dev (real read speech, CC-BY-4.0, downloaded at runtime).
 - Measured (FLEURS he_il dev, 30 utterances, 245 s, 2 x86 cores): Whisper base (old) **WER 1.045** (loops and hallucinates) at RTF 0.31; faster-whisper small 0.474 at 0.24; ivrit.ai whisper-large-v3-turbo-ct2 **0.150** at **0.78**; **Zipformer2-he 0.196 at 0.033**. Language ID (Whisper base) on 40 real utterances: he 37, ar 2, fa 1.

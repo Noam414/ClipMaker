@@ -35,7 +35,7 @@ CHUNK = 1024 * 1024
 
 
 def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False,
-                    aspect: str = "9:16", thorough: bool = False, accurate: bool = False) -> dict:
+                    aspect: str = "9:16", thorough: bool = False, accurate: bool | None = None) -> dict:
     """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033,
     aspect ratio D-034, "thorough" = no pre-scan for long inputs D-045); defaults add nothing,
     so the job runs with the pipeline's own defaults."""
@@ -63,6 +63,8 @@ def _render_options(layout: str = "single", caption_style: str = "bold", emoji: 
         if not available():
             raise HTTPException(400, "Accurate captions aren't installed on this server.")
         opts["refine"] = True
+    elif accurate is False:  # on by default where installed (D-064); the user turned it off
+        opts["refine"] = False
     return opts
 
 def _safe_name(name: str) -> str:
@@ -294,7 +296,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
                caption_style: str = Form("bold"), emoji: bool = Form(False),
                aspect: str = Form("9:16"), brand: bool = Form(False),
-               thorough: bool = Form(False), accurate: bool = Form(False)) -> dict:
+               thorough: bool = Form(False), accurate: bool | None = Form(None)) -> dict:
         layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
         kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
@@ -330,7 +332,7 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
                     emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
-                    thorough: bool = Body(False), accurate: bool = Body(False)) -> dict:
+                    thorough: bool = Body(False), accurate: bool | None = Body(None)) -> dict:
         layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
         kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url

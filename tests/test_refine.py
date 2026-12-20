@@ -14,10 +14,12 @@ def _segments():
              "words": [{"start": 5.0, "end": 6.0, "word": "next"}, {"start": 6.0, "end": 7.0, "word": "one"}]}]
 
 
-def test_off_by_default(monkeypatch):
+def test_off_without_faster_whisper_or_when_turned_off(monkeypatch):
     monkeypatch.delenv("CLIPMAKER_REFINE", raising=False)
+    monkeypatch.setattr(refine, "available", lambda: False)  # installed: on by default (D-064)
     assert refine.refine_model() is None
-    for off in ("0", "off", ""):
+    monkeypatch.setattr(refine, "available", lambda: True)
+    for off in ("0", "off"):
         monkeypatch.setenv("CLIPMAKER_REFINE", off)
         assert refine.refine_model() is None
     monkeypatch.setenv("CLIPMAKER_REFINE", "small.en")
@@ -83,6 +85,7 @@ def test_first_word_starting_just_before_the_clip_is_kept():
 
 def test_per_job_choice_wins_over_env(monkeypatch):
     monkeypatch.delenv("CLIPMAKER_REFINE", raising=False)
+    monkeypatch.setattr(refine, "available", lambda: False)
     assert refine.refine_model(True) == refine.DEFAULT_MODEL
     assert refine.refine_model("base.en") == "base.en"
     assert refine.refine_model(None) is None and refine.refine_model(False) is None
@@ -126,7 +129,10 @@ def test_web_accurate_option(tmp_path, monkeypatch):
     assert seen.get("refine") is True
     client.post("/api/projects", files={"file": ("b.mp4", b"x", "video/mp4")}, data={"accurate": "false"})
     app.state.worker.run_once()
-    assert "refine" not in seen
+    assert seen.get("refine") is False  # unticked: off, although it's on by default (D-064)
+    client.post("/api/projects", files={"file": ("c.mp4", b"x", "video/mp4")})
+    app.state.worker.run_once()
+    assert "refine" not in seen  # not said: the server's default
     # a server without faster-whisper hides the toggle and refuses the option
     monkeypatch.setattr("clipmaker.refine.available", lambda: False)
     monkeypatch.setattr("clipmaker.web.app.refine_available", lambda: False)
@@ -182,9 +188,34 @@ def test_pipeline_cuts_a_refined_filler(tmp_path, monkeypatch):
         return run
     monkeypatch.setattr(refine, "faster_whisper_words", fake_model)
     kw = dict(language="en", max_clips=1, hook_title=False, zoom=False, reframe=False)
-    plain = run_pipeline(root / gt["file"], tmp_path / "plain", **kw)["clips"][0]
+    plain = run_pipeline(root / gt["file"], tmp_path / "plain", refine=False, **kw)["clips"][0]
     clip = run_pipeline(root / gt["file"], tmp_path / "refined", refine="fake", **kw)["clips"][0]
     mid = round((clip["start"] - refine.PAD_S + clip["end"] + refine.PAD_S) / 2, 3)
     assert not any(a < mid < b for a, b in clip["kept_ranges"])
     assert clip["output_duration"] < plain["output_duration"] - 0.3
     assert clip["fillers_cut"] == 1
+
+
+def test_accurate_captions_are_the_default_where_installed(monkeypatch):
+    """D-064: refine runs unless turned off, whenever faster-whisper is installed."""
+    from clipmaker import refine
+
+    monkeypatch.delenv("CLIPMAKER_REFINE", raising=False)
+    monkeypatch.setattr(refine, "available", lambda: True)
+    assert refine.refine_model() == "small.en" and refine.refine_model(False) is None
+    monkeypatch.setenv("CLIPMAKER_REFINE", "0")
+    assert refine.refine_model() is None and refine.refine_model(True) == "small.en"
+    monkeypatch.setenv("CLIPMAKER_REFINE", "medium.en")
+    assert refine.refine_model() == "medium.en"
+    monkeypatch.delenv("CLIPMAKER_REFINE")
+    monkeypatch.setattr(refine, "available", lambda: False)
+    assert refine.refine_model() is None  # not installed: nothing changes
+
+
+def test_web_accurate_toggle_is_tri_state(monkeypatch):
+    from clipmaker.web import app as web
+
+    monkeypatch.setattr("clipmaker.refine.available", lambda: True)
+    assert "refine" not in web._render_options("single", "bold", False, "9:16", False, None)
+    assert web._render_options("single", "bold", False, "9:16", False, True)["refine"] is True
+    assert web._render_options("single", "bold", False, "9:16", False, False)["refine"] is False

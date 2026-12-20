@@ -56,7 +56,7 @@ def panels_filter(panels: list[Panel]) -> str:
     h = OUT_H // n
     parts = [f"split={n}" + "".join(f"[pin{i}]" for i in range(n))]
     for i, (c, xy) in enumerate(panels):
-        parts.append(f"[pin{i}]{crop_filter(c, xy)},scale={OUT_W}:{h}:flags=lanczos,setsar=1[pout{i}]")
+        parts.append(f"[pin{i}]{crop_filter(c, xy)},scale={OUT_W}:{h}:flags={SCALE_FLAGS},setsar=1[pout{i}]")
     return ";".join(parts) + ";" + "".join(f"[pout{i}]" for i in range(n)) + f"vstack=inputs={n}"
 
 
@@ -72,7 +72,7 @@ def build_filter(crop: Crop, subtitles: Path | None = None, fonts_dir: Path | No
                  panels: list[Panel] | None = None,
                  size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
     w, h = size
-    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={w}:{h}:flags=lanczos"]
+    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={w}:{h}:flags={SCALE_FLAGS}"]
     if zoom:
         chain.append(zoom_filter(zoom, fps, size))
     chain.append("setsar=1")
@@ -151,13 +151,17 @@ def overlay_graph(base: str, overlays: list[Overlay], first_input: int = 1) -> s
 
 
 X264_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium")
+# D-065: bicubic for the big crop -> 1080x1920 scale (lanczos cost 12 % more render time for
+# SSIM 0.9996 against it); emoji overlays keep lanczos (small images, sharp edges).
+SCALE_FLAGS = "bicubic"
 
 
 def x264_preset() -> str:
-    """`CLIPMAKER_X264_PRESET`, default superfast (M5.5: ~15 % faster than veryfast at crf 20,
-    with somewhat larger files)."""
-    preset = os.environ.get("CLIPMAKER_X264_PRESET", "superfast").strip().lower()
-    return preset if preset in X264_PRESETS else "superfast"
+    """`CLIPMAKER_X264_PRESET`, default ultrafast (D-065: with bicubic scaling 29 % faster than
+    superfast + lanczos on a 1440p source, SSIM 0.9994 against it; files ~2x larger, about
+    1.9 Mbit/s at 1080x1920, which the platforms re-encode anyway). M5.5 had superfast."""
+    preset = os.environ.get("CLIPMAKER_X264_PRESET", "ultrafast").strip().lower()
+    return preset if preset in X264_PRESETS else "ultrafast"
 
 
 def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
