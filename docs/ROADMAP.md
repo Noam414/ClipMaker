@@ -138,7 +138,7 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 - [x] Free-tier guardrails, part 3: max length for uploaded files (`CLIPMAKER_MAX_UPLOAD_MINUTES`, the kit sets 60; checked with ffprobe at the start of the job, links were already capped) (D-029)
 - [x] Step-by-step guide in H-002 so the owner deploys with one command (`sudo deploy/oracle/setup.sh`)
 - [x] Smoke test script: `scripts/smoke_live.py <url> [--video f.mp4] [--edit]` checks health, uploads, waits for the clips, checks one is a 1080x1920 MP4 with audio, optionally edits it; stdlib only, keeps the visitor cookie (tested against a local private-mode server)
-- [ ] Run the smoke test against the live site (after H-002 is done)
+- [ ] Run the smoke test against the live site (H-002 done 2026-12-20: https://130-61-176-207.sslip.io/)
 
 ## Found on the live server (2026-12-20)
 - [x] Render failed on a real 1440p video with ffmpeg 7+ (`Parsed_crop_0`, -22): camera-path and zoom expressions are now a balanced sum (`media.expr_sum`); render errors show ffmpeg's first lines
