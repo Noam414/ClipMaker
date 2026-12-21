@@ -1,8 +1,8 @@
 {
-  "timestamp": "2026-12-21T01:48:57+00:00",
-  "git_sha": "d25dcbf",
+  "timestamp": "2026-12-21T02:02:23+00:00",
+  "git_sha": "f332e52",
   "version": "0.1.0",
-  "eval_seconds": 334.4,
+  "eval_seconds": 262.7,
   "summary": {
     "fixtures": 8,
     "clip_count": 12,
@@ -15,28 +15,30 @@
     "scene_cut_precision": 1.0,
     "scene_cut_recall": 1.0,
     "valid_output_rate": 1.0,
-    "seconds_per_input_minute": 53.0,
+    "seconds_per_input_minute": 34.3986,
     "split_faces_inside_rate": 1.0,
     "aspect_valid_rate": 1.0,
     "aspect_face_inside_rate": 1.0,
     "clip_caption_wer": 0.1401,
-    "time_to_all_clips_s": 69.6,
-    "extrapolated_60min_s": 226.8,
+    "time_to_all_clips_s": 67.5,
+    "extrapolated_60min_s": 223.6,
     "speed_stages_s": {
-      "transcribe": 14.4,
+      "transcribe": 14.1,
       "refine": 20.3,
-      "scenes": 10.0,
-      "render": 24.7,
-      "other": 0.2
+      "scenes": 8.8,
+      "render": 23.9,
+      "other": 0.3
     },
-    "time_to_first_preview_s": 61.6,
-    "first_preview_60min_s": 127.5,
-    "preview_floor_s": 17.0,
-    "preview_floor_60min_s": 82.8,
+    "time_to_first_preview_s": 59.3,
+    "first_preview_60min_s": 123.9,
+    "preview_floor_s": 16.7,
+    "preview_floor_60min_s": 81.3,
+    "preview_ready_s": 48.3,
+    "preview_ready_60min_s": 112.8,
     "prescan_clip_recall": 0.6,
     "refine_clip_caption_wer_before": 0.0127,
     "refine_clip_caption_wer_after": 0.0127,
-    "refine_s": 22.44,
+    "refine_s": 20.04,
     "filler_cut_recall": 1.0,
     "filler_false_cuts": 0,
     "live_wer": 0.0901,
@@ -57,8 +59,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 2,
-        "seconds_per_input_minute": 20.98,
-        "time_to_all_clips_s": 22.7,
+        "seconds_per_input_minute": 19.99,
+        "time_to_all_clips_s": 21.6,
         "clip_caption_wer": 0.0,
         "aspect_valid_rate": 1.0,
         "aspect_face_inside_rate": 1.0
@@ -91,8 +93,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 49.6,
-        "time_to_all_clips_s": 10.6,
+        "seconds_per_input_minute": 45.35,
+        "time_to_all_clips_s": 9.7,
         "clip_caption_wer": 0.0303
       },
       "clips": [
@@ -116,8 +118,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 71.41,
-        "time_to_all_clips_s": 15.3,
+        "seconds_per_input_minute": 65.45,
+        "time_to_all_clips_s": 14.0,
         "clip_caption_wer": 0.0303
       },
       "clips": [
@@ -141,8 +143,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 47.73,
-        "time_to_all_clips_s": 13.8,
+        "seconds_per_input_minute": 35.21,
+        "time_to_all_clips_s": 10.2,
         "clip_caption_wer": 0.7368
       },
       "clips": [
@@ -166,8 +168,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 36.88,
-        "time_to_all_clips_s": 18.6,
+        "seconds_per_input_minute": 38.44,
+        "time_to_all_clips_s": 19.4,
         "clip_caption_wer": 0.0435,
         "split_faces_inside_rate": 1.0
       },
@@ -192,8 +194,8 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 1,
-        "seconds_per_input_minute": 26.58,
-        "time_to_all_clips_s": 13.6,
+        "seconds_per_input_minute": 30.62,
+        "time_to_all_clips_s": 15.7,
         "clip_caption_wer": 0.0
       },
       "clips": [
@@ -217,8 +219,8 @@
         "scene_cut_recall": 1.0,
         "valid_output_rate": null,
         "clip_count": 0,
-        "seconds_per_input_minute": 117.82,
-        "time_to_all_clips_s": 58.9,
+        "seconds_per_input_minute": 5.73,
+        "time_to_all_clips_s": 2.9,
         "clip_caption_wer": null
       },
       "clips": []
@@ -234,15 +236,15 @@
         "scene_cut_recall": null,
         "valid_output_rate": 1.0,
         "clip_count": 5,
-        "seconds_per_input_minute": 6.38,
-        "time_to_all_clips_s": 69.6,
+        "seconds_per_input_minute": 6.19,
+        "time_to_all_clips_s": 67.5,
         "clip_caption_wer": 0.0127,
         "prescan_clip_recall": 0.6,
         "prescan_kept_speech_share": 0.553,
-        "prescan_transcribe_s": 11.72,
-        "full_transcribe_s": 14.417,
+        "prescan_transcribe_s": 10.32,
+        "full_transcribe_s": 14.056,
         "refined_clip_caption_wer": 0.0127,
-        "refine_s": 22.44,
+        "refine_s": 20.04,
         "refine_fillers_cut": 0,
         "fillers_in_clips": 0,
         "filler_probe_hits": 2,
@@ -287,23 +289,25 @@
         }
       ],
       "speed": {
-        "time_to_all_clips_s": 69.6,
+        "time_to_all_clips_s": 67.5,
         "input_minutes": 10.91,
         "stages_s": {
-          "transcribe": 14.4,
+          "transcribe": 14.1,
           "refine": 20.3,
-          "scenes": 10.0,
-          "render": 24.7,
-          "other": 0.2
+          "scenes": 8.8,
+          "render": 23.9,
+          "other": 0.3
         },
-        "extrapolated_60min_s": 226.8,
+        "extrapolated_60min_s": 223.6,
         "target_s": 300.0,
         "meets_target": true,
-        "clips_chosen_s": 14.6,
-        "preview_floor_s": 17.0,
-        "preview_floor_60min_s": 82.8,
-        "time_to_first_preview_s": 61.6,
-        "first_preview_60min_s": 127.5,
+        "clips_chosen_s": 14.4,
+        "preview_floor_s": 16.7,
+        "preview_floor_60min_s": 81.3,
+        "preview_ready_s": 48.3,
+        "preview_ready_60min_s": 112.8,
+        "time_to_first_preview_s": 59.3,
+        "first_preview_60min_s": 123.9,
         "first_preview_target_s": 15.0
       }
     }
@@ -313,8 +317,8 @@
       "wer": 0.0901,
       "stray_speech_s": 0,
       "stray_lines": 0,
-      "transcribe_s": 4.88,
-      "transcribe_s_per_input_min": 2.04
+      "transcribe_s": 5.13,
+      "transcribe_s_per_input_min": 2.15
     },
     "hot_cold": {
       "prescan_hot_recall": 1.0,
@@ -323,7 +327,7 @@
         "hot": 290.8
       },
       "kept_speech_share": 0.456,
-      "seconds": 3.64
+      "seconds": 3.86
     }
   }
 }

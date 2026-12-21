@@ -38,10 +38,14 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  thorough: bool = False, refine: str | bool | None = None,
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
+                 on_preview: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
+    `on_preview(clip)` (M10) is called from the render worker as soon as a clip's camera
+    path, kept ranges and caption words are known, before its MP4 is encoded; the entry
+    then has a `preview` dict (see `preview_entry`) and no `file` yet.
 
     `video_source(clip)` (M5.5 sections mode): `input_path` is then audio only, and the
     video of each selected clip comes from `video_source`, which returns a local file and
@@ -146,6 +150,16 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
                     hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
                     aspect=aspect, brand=brand or {})
+        preview_lock = threading.Lock()
+
+        def preview_ready(clip: dict) -> None:
+            with preview_lock:  # M10: the first clip that could play in a preview-first page
+                result["timings"].setdefault("preview_ready_seconds",
+                                             round(time.perf_counter() - started, 3))
+            if on_preview:
+                on_preview(clip)
+
+        opts["on_preview"] = preview_ready
         local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
 
         def render_one(clip: dict) -> None:
@@ -192,6 +206,21 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     return result
 
 
+def preview_entry(track: list[list[float]], off: float, ranges: list[list[float]],
+                  words: list[dict], size: tuple[int, int], source_size: tuple[int, int]) -> dict:
+    """What a browser needs to play a clip from the source before its MP4 exists (M10, D-068):
+    the crop window over time in source seconds ([t, x, y, w, h], linear between rows), the
+    source ranges that are kept (dead air removed), and the caption words on the output
+    timeline ([word, start, end])."""
+    return {
+        "crop_track": [[round(row[0] + off, 3), *row[1:]] for row in track],
+        "kept_ranges": [[round(a, 3), round(b, 3)] for a, b in ranges],
+        "words": [[w["word"], w["start"], w["end"]] for w in words],
+        "size": list(size),
+        "source_size": list(source_size),
+    }
+
+
 def emoji_overlays(events: list[dict]) -> list | None:
     """Colour emoji image overlays for write_ass `emoji_events` (D-033); None when any
     image can't be had, so the caller falls back to symbol glyphs for the whole clip."""
@@ -234,6 +263,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
          "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {},
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
+    o["on_preview"] = opts.get("on_preview")  # a callable, not a stored render option
     name = name or f"{clip['id']}.mp4"
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
     out_w, out_h = output_size(aspect)
@@ -296,6 +326,11 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                                                opacity=brand.get("logo_opacity", 1.0))]
     if brand:
         clip["brand"] = {k: (Path(v).name if k in ("logo", "font_file") else v) for k, v in brand.items()}
+    if o.get("on_preview"):
+        track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
+        clip["preview"] = preview_entry(track, off, ranges, cw if o["captions"] else [],
+                                        (out_w, out_h), (vinfo.width, vinfo.height))
+        o["on_preview"](clip)
     t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,
                 plan.crop if plan else crop, subtitles=subs,

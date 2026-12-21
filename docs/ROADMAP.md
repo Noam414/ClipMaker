@@ -24,7 +24,9 @@ M8 and M9 are later: start them only after M7 is deployed.
 Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner allows extended research time for this milestone.
 - [x] Night 1: add `time_to_first_preview_s` to the eval, answer research questions 1–3, record the design in DECISIONS.md (D-067)
 - [ ] Measure the live server with `scripts/speed_report.py` on real job records (needs the M10 build deployed) and ASR threads 1/2/4 on ARM
-- [ ] Preview first: clips play in the browser from the source with crop keyframes and live captions before their MP4 exists; MP4 render in the background
+- [x] Preview first, part 1: each clip's preview data (camera path, kept ranges, caption words) is emitted before its MP4 is encoded; `preview_ready_s` in the eval (D-068)
+- [ ] Preview first, part 2: store the preview on the clip row as it arrives; the project page plays it from the source (crop by CSS transform, kept ranges, live captions) before the MP4 exists
+- [ ] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] Accurate captions (refine) and scene detection off the critical path; re-measure T_first for 10/30/60-min Hebrew and English videos on the server

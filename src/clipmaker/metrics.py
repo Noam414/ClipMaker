@@ -231,7 +231,8 @@ SPEED_TARGET_MINUTES = 60.0
 PER_CLIP_STAGES = ("render_seconds",)
 FIRST_PREVIEW_TARGET_S = 15.0  # M10: the owner's target for the first playable clip
 # milestones (seconds since start), not stages: they must not be summed with the stages
-NON_STAGE_TIMINGS = ("total_seconds", "clips_chosen_seconds", "first_clip_seconds")
+NON_STAGE_TIMINGS = ("total_seconds", "clips_chosen_seconds", "first_clip_seconds",
+                     "preview_ready_seconds")
 
 
 def speed_report(result: dict | None, elapsed: float, duration: float,
@@ -284,6 +285,10 @@ def first_preview_report(result: dict, factor: float = 1.0) -> dict:
     out = {"clips_chosen_s": round(chosen, 1),
            "preview_floor_s": round(chosen + camera, 1),
            f"preview_floor_{int(SPEED_TARGET_MINUTES)}min_s": round(chosen * factor + camera, 1)}
+    ready = timings.get("preview_ready_seconds")
+    if ready is not None:  # measured: the first clip's preview data existed (refine/scenes still before)
+        out["preview_ready_s"] = round(ready, 1)
+        out[f"preview_ready_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (ready - chosen), 1)
     if first is not None:
         out["time_to_first_preview_s"] = round(first, 1)
         out[f"first_preview_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (first - chosen), 1)
@@ -362,7 +367,7 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
         summary["extrapolated_60min_s"] = speed.get("extrapolated_60min_s")
         summary["speed_stages_s"] = speed["stages_s"]
         for k in ("time_to_first_preview_s", "first_preview_60min_s", "preview_floor_s",
-                  "preview_floor_60min_s"):
+                  "preview_floor_60min_s", "preview_ready_s", "preview_ready_60min_s"):
             if k in speed:
                 summary[k] = speed[k]
     return summary

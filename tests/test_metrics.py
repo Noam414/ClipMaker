@@ -155,3 +155,12 @@ def test_speed_report_script_reads_a_job_record(tmp_path):
     f = tmp_path / "clips.json"
     f.write_text(json.dumps(job))
     assert mod.main([str(f)]) == 0
+
+
+def test_first_preview_report_uses_measured_preview_ready():
+    result = {"timings": {"clips_chosen_seconds": 10.0, "preview_ready_seconds": 25.0,
+                          "first_clip_seconds": 40.0}, "clips": []}
+    rep = m.first_preview_report(result, factor=6.0)
+    assert rep["preview_ready_s"] == 25.0
+    assert rep["preview_ready_60min_s"] == 75.0  # 10 * 6 + (25 - 10)
+    assert rep["time_to_first_preview_s"] == 40.0
