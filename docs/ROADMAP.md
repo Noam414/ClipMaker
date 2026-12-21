@@ -22,7 +22,8 @@ M8 and M9 are later: start them only after M7 is deployed.
 
 ## M10: First clip in 15 seconds — **(owner request 2026-12-20, DO FIRST)**
 Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner allows extended research time for this milestone.
-- [ ] Night 1: measure the live server, add `time_to_first_preview_s` to the eval, answer research questions 1–3, record the design in DECISIONS.md
+- [x] Night 1: add `time_to_first_preview_s` to the eval, answer research questions 1–3, record the design in DECISIONS.md (D-067)
+- [ ] Measure the live server with `scripts/speed_report.py` on real job records (needs the M10 build deployed) and ASR threads 1/2/4 on ARM
 - [ ] Preview first: clips play in the browser from the source with crop keyframes and live captions before their MP4 exists; MP4 render in the background
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)

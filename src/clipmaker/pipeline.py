@@ -101,6 +101,9 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
         if clip_cap and clip_cap > 0:  # the visitor's clips left today (D-054)
             max_clips = min(max_clips, clip_cap)
         result["max_clips"] = max_clips
+        # M10: the moment start/end and words of every clip are known; with a preview-first
+        # page this (plus the clip's camera path) is the floor for time-to-first-preview.
+        result["timings"]["clips_chosen_seconds"] = round(time.perf_counter() - started, 3)
         for n, c in enumerate(select_clips(candidates, max_clips=max_clips), 1):
             result["clips"].append({
                 "id": f"clip_{n:02d}", "start": round(c.start, 3), "end": round(c.end, 3),
@@ -176,6 +179,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
             futures = {pool.submit(render_one, c): c for c in clips}
             for done, fut in enumerate(as_completed(futures), 1):
                 fut.result()
+                if done == 1:  # M10: today a clip is first playable once its MP4 exists
+                    result["timings"]["first_clip_seconds"] = round(time.perf_counter() - started, 3)
                 if on_clip:
                     on_clip(futures[fut])
                 report(f"render {done}/{len(clips)}", 0.55 + 0.43 * done / len(clips))

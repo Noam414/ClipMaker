@@ -229,6 +229,9 @@ def contact_sheet(clip: Path, out_png: Path, tiles: int = 6) -> bool:
 SPEED_TARGET_S = 300.0
 SPEED_TARGET_MINUTES = 60.0
 PER_CLIP_STAGES = ("render_seconds",)
+FIRST_PREVIEW_TARGET_S = 15.0  # M10: the owner's target for the first playable clip
+# milestones (seconds since start), not stages: they must not be summed with the stages
+NON_STAGE_TIMINGS = ("total_seconds", "clips_chosen_seconds", "first_clip_seconds")
 
 
 def speed_report(result: dict | None, elapsed: float, duration: float,
@@ -248,7 +251,7 @@ def speed_report(result: dict | None, elapsed: float, duration: float,
     per_input = max(0.0, elapsed - per_clip)
     factor = target_minutes * 60.0 / duration
     stages = {k.removesuffix("_seconds"): v for k, v in timings.items()
-              if k != "total_seconds" and v is not None}
+              if k not in NON_STAGE_TIMINGS and v is not None and not isinstance(v, bool)}
     stages["other"] = round(max(0.0, elapsed - sum(stages.values())), 3)
     extrapolated = per_input * factor + per_clip
     return {
@@ -258,7 +261,34 @@ def speed_report(result: dict | None, elapsed: float, duration: float,
         f"extrapolated_{int(target_minutes)}min_s": round(extrapolated, 1),
         "target_s": SPEED_TARGET_S,
         "meets_target": extrapolated <= SPEED_TARGET_S,
+        **first_preview_report(result, factor),
     }
+
+
+def first_preview_report(result: dict, factor: float = 1.0) -> dict:
+    """M10 (docs/SPEED_PLAN.md): time until the first clip can be watched.
+
+    `time_to_first_preview_s` is what the product does today: a clip plays once its MP4
+    exists. `preview_floor_s` is what a preview-first page would reach with the current
+    stages: every clip's start/end and words are known (`clips_chosen`) plus the camera
+    path of the fastest clip; refine, scenes and encoding move off the critical path.
+    Both are also extrapolated to the target input length (`factor`): the time up to
+    clip choice scales with the input, the per-clip part does not."""
+    timings = result.get("timings") or {}
+    chosen, first = timings.get("clips_chosen_seconds"), timings.get("first_clip_seconds")
+    if chosen is None:
+        return {}
+    reframes = [(c.get("timings") or {}).get("reframe_seconds") for c in result.get("clips") or []]
+    reframes = [r for r in reframes if r is not None]
+    camera = min(reframes) if reframes else 0.0
+    out = {"clips_chosen_s": round(chosen, 1),
+           "preview_floor_s": round(chosen + camera, 1),
+           f"preview_floor_{int(SPEED_TARGET_MINUTES)}min_s": round(chosen * factor + camera, 1)}
+    if first is not None:
+        out["time_to_first_preview_s"] = round(first, 1)
+        out[f"first_preview_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (first - chosen), 1)
+    out["first_preview_target_s"] = FIRST_PREVIEW_TARGET_S
+    return out
 
 
 # ------------------------------------------------------------ per fixture
@@ -331,6 +361,10 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
         summary["time_to_all_clips_s"] = speed["time_to_all_clips_s"]
         summary["extrapolated_60min_s"] = speed.get("extrapolated_60min_s")
         summary["speed_stages_s"] = speed["stages_s"]
+        for k in ("time_to_first_preview_s", "first_preview_60min_s", "preview_floor_s",
+                  "preview_floor_60min_s"):
+            if k in speed:
+                summary[k] = speed[k]
     return summary
 
 

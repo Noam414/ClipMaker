@@ -113,3 +113,45 @@ def test_clip_recall_counts_overlapping_clips():
     assert clip_recall(ref, ref) == 1.0
     assert clip_recall([], found) is None
     assert clip_recall(ref, []) == 0.0
+
+
+def test_first_preview_report_today_and_preview_first_floor():
+    # 10-min input: clips chosen at 12 s, first MP4 at 30 s; camera paths take 2-3 s per clip
+    result = {"timings": {"transcribe_seconds": 11.0, "render_seconds": 18.0, "total_seconds": 40.0,
+                          "clips_chosen_seconds": 12.0, "first_clip_seconds": 30.0},
+              "clips": [{"timings": {"reframe_seconds": 3.0}}, {"timings": {"reframe_seconds": 2.0}}]}
+    rep = m.speed_report(result, elapsed=40.0, duration=600.0)
+    # milestones are not stages: they don't appear in (or inflate) the stage breakdown
+    assert "clips_chosen" not in rep["stages_s"] and "first_clip" not in rep["stages_s"]
+    assert rep["stages_s"]["other"] == 11.0
+    assert rep["time_to_first_preview_s"] == 30.0
+    assert rep["clips_chosen_s"] == 12.0
+    assert rep["preview_floor_s"] == 14.0             # 12 + fastest camera path
+    assert rep["preview_floor_60min_s"] == 74.0       # 12 * 6 + 2
+    assert rep["first_preview_60min_s"] == 90.0       # 12 * 6 + (30 - 12)
+    assert rep["first_preview_target_s"] == 15.0
+    # older results without the milestones: nothing extra, nothing breaks
+    assert m.first_preview_report({"timings": {}}) == {}
+    assert "time_to_first_preview_s" not in m.first_preview_report(
+        {"timings": {"clips_chosen_seconds": 5.0}})
+
+
+def test_speed_report_script_reads_a_job_record(tmp_path):
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "speed_report.py"
+    spec = importlib.util.spec_from_file_location("speed_report_script", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    job = {"input": {"duration": 1800.0},
+           "timings": {"transcribe_seconds": 20.0, "render_seconds": 15.0, "total_seconds": 40.0,
+                       "clips_chosen_seconds": 22.0, "first_clip_seconds": 28.0},
+           "clips": [{"timings": {"reframe_seconds": 1.5}}]}
+    rep = mod.report(job)
+    assert rep["time_to_first_preview_s"] == 28.0 and rep["preview_floor_s"] == 23.5
+    assert rep["input_minutes"] == 30.0 and rep["clip_count"] == 1
+    f = tmp_path / "clips.json"
+    f.write_text(json.dumps(job))
+    assert mod.main([str(f)]) == 0
