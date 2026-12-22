@@ -53,7 +53,9 @@ def test_upload_to_gallery_in_browser(live_server, manifest):
         page.set_input_files("#file", str(video))
         page.click("#go")
         page.wait_for_url("**/projects/*", timeout=240_000)
-        page.wait_for_selector("article.card video", timeout=10_000)
+        # the page opens on the preview (M10) and turns into the finished gallery by itself
+        page.wait_for_selector("article.card video[src$='clip_01.mp4']", timeout=120_000)
+        page.wait_for_selector("text=best first", timeout=30_000)
         assert "best first" in page.inner_text("main")
         src = page.get_attribute("article.card video", "src")
         ready = page.eval_on_selector(

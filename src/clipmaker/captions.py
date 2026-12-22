@@ -220,6 +220,34 @@ def _overlay_events(st: Style, width: int, height: int, title: str | None, title
     return out
 
 
+def _css(ass_colour: str) -> str:
+    """&HAABBGGRR (AA = transparency) as a CSS colour."""
+    v = int(ass_colour.strip("&H"), 16)
+    a, b, g, r = v >> 24 & 255, v >> 16 & 255, v >> 8 & 255, v & 255
+    return f"rgba({r},{g},{b},{round(1 - a / 255, 2):g})"
+
+
+def preview_captions(captions: list[Caption], style: Style, width: int, height: int,
+                     margin_v: int | None = None) -> dict:
+    """The caption lines and look for the in-page preview (M10, D-069): `lines` are
+    [start, end, number of words] over the clip's caption words in order; sizes in `look`
+    are percentages of the frame's width (`bottom` and `title_top`: of its height)."""
+    st = fit_style(style if margin_v is None else replace(style, margin_v=margin_v), height)
+    box = st.border_style != 1
+    return {
+        "lines": [[round(c.start, 3), round(c.end, 3), len(_words(c))] for c in captions],
+        "look": {"size": round(100 * st.font_size / width, 2),
+                 "bottom": round(100 * st.margin_v / height, 2),
+                 "title_top": round(100 * _title_y(height) / height, 2),
+                 "outline": 0 if box else round(100 * st.outline_w / width, 2),
+                 "colour": _css(st.primary), "outline_colour": _css(st.outline),
+                 "box": _css(st.back) if box else None,
+                 "active": _css(st.active_colour or st.primary) if st.karaoke else None,
+                 "active_scale": st.active_scale / 100 if st.karaoke else 1,
+                 "accent": _css(st.active_colour or st.keyword_colour), "upper": st.uppercase},
+    }
+
+
 def write_ass(captions: list[Caption], path: Path, width: int = 1080, height: int = 1920,
               style: str | Style = "basic", keywords: bool = True, emoji: bool = False,
               title: str | None = None, title_seconds: float = 3.0,

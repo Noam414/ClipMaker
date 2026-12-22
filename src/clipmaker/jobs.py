@@ -13,7 +13,7 @@ import traceback
 from pathlib import Path
 from typing import Callable
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.engine import Engine
 
 from clipmaker.store import Clip, Job, Project, session_factory, utcnow
@@ -155,14 +155,30 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
         pdir = project_dir(data_dir, project.id)
         source, options, project_id = pdir / project.source_file, dict(job.options or {}), project.id
     out_dir = pdir / "clips"
-    stored: set[str] = set()
+    stored: dict[str, int] = {}  # clip key -> row id
+    lock = threading.Lock()  # previews arrive from the render threads
 
     def store_clip(c: dict) -> None:
-        # Clips are stored as soon as they're rendered, so the gallery fills in one by one.
-        with Session() as s:
-            s.add(_clip_row(project_id, job_id, c))
+        # A clip's row appears with its preview (no file yet, M10) or with its MP4, whichever
+        # comes first, and is completed in place, so the gallery fills in one by one.
+        if c.get("file"):  # the preview is only needed until the MP4 exists
+            c = {k: v for k, v in c.items() if k != "preview"}
+        new = _clip_row(project_id, job_id, c)
+        with lock, Session() as s:
+            row = s.get(Clip, stored[c["id"]]) if c["id"] in stored else None
+            if row is None:
+                s.add(new)
+            else:
+                row.title, row.file, row.data = new.title, new.file, new.data
             s.commit()
-        stored.add(c["id"])
+            stored[c["id"]] = (row or new).id
+
+    def drop_clips(*where) -> None:
+        with Session() as s:
+            s.execute(delete(Clip).where(Clip.job_id == job_id, *where))
+            s.commit()
+
+    drop_clips()  # rows of an earlier run of this job that a restart cut short
 
     try:
         url = options.pop("source_url", None)
@@ -192,8 +208,9 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
         else:
             check_upload_length(source)
         result = runner(source, out_dir, progress=lambda st, f: _set_progress(engine, job_id, st, f),
-                        on_clip=store_clip, **options)
+                        on_clip=store_clip, on_preview=store_clip, **options)
     except Exception as exc:  # the job fails, the worker keeps going
+        drop_clips(Clip.file.is_(None))  # previews whose MP4 will never come
         return _fail(engine, job_id, exc)
     with Session() as s:
         for c in result.get("clips", []):

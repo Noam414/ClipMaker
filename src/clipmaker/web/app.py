@@ -535,6 +535,23 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
             return FileResponse(path, media_type="video/mp4", filename=_download_name(project_id, name))
         return FileResponse(path, media_type="video/mp4")
 
+    @app.get("/media/{project_id}/preview/{clip_id}")
+    def preview_media(project_id: int, clip_id: int, request: Request):
+        """The video a clip is cut from, for the in-page preview while its MP4 renders (D-069)."""
+        with Session() as s:
+            p = _own(s, project_id, request)
+            clip = s.get(Clip, clip_id)
+            if clip is None or clip.project_id != project_id or not (clip.data or {}).get("preview"):
+                raise HTTPException(404)
+            pdir = project_dir(settings.data_dir, project_id)
+            path = (pdir / "sections" / f"{clip.key}_source.mp4" if "source_offset" in clip.data
+                    else pdir / p.source_file)
+        if not path.is_file():
+            raise HTTPException(404)
+        # .mov is served as MP4 (the same container family; browsers refuse video/quicktime)
+        webm = path.suffix.lower() in (".webm", ".mkv")
+        return FileResponse(path, media_type="video/webm" if webm else "video/mp4")
+
     @app.get("/projects/{project_id}/clips.zip")
     def download_all(project_id: int, request: Request):
         with Session() as s:

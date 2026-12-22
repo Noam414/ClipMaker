@@ -34,7 +34,7 @@ clipmaker = "clipmaker.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-clipmaker = ["web/templates/*.html", "web/static/*.css", "web/static/fonts/*", "migrations/script.py.mako"]
+clipmaker = ["web/templates/*.html", "web/static/*.css", "web/static/*.js", "web/static/fonts/*", "migrations/script.py.mako"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -207,17 +207,21 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
 
 
 def preview_entry(track: list[list[float]], off: float, ranges: list[list[float]],
-                  words: list[dict], size: tuple[int, int], source_size: tuple[int, int]) -> dict:
+                  words: list[dict], size: tuple[int, int], source_size: tuple[int, int],
+                  captions: dict | None = None) -> dict:
     """What a browser needs to play a clip from the source before its MP4 exists (M10, D-068):
     the crop window over time in source seconds ([t, x, y, w, h], linear between rows), the
     source ranges that are kept (dead air removed), and the caption words on the output
-    timeline ([word, start, end])."""
+    timeline ([word, start, end]). `offset` is the source time at which the played file starts
+    (sections mode); `captions` holds the lines and look (`captions.preview_captions`)."""
     return {
+        "offset": round(off, 3),
         "crop_track": [[round(row[0] + off, 3), *row[1:]] for row in track],
         "kept_ranges": [[round(a, 3), round(b, 3)] for a, b in ranges],
         "words": [[w["word"], w["start"], w["end"]] for w in words],
         "size": list(size),
         "source_size": list(source_size),
+        "captions": captions,
     }
 
 
@@ -252,7 +256,8 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     and by re-rendering an edited clip (M5): `words` replaces the transcript's words for the
     captions (edited text, source times) and `title` the automatic hook title."""
     from clipmaker.brand import apply_brand, fonts_dir_for, logo_box
-    from clipmaker.captions import STYLES, SPLIT_MARGIN_V, caption_keywords, clip_words, group_words, write_ass
+    from clipmaker.captions import (STYLES, SPLIT_MARGIN_V, caption_keywords, clip_words, group_words,
+                                    preview_captions, write_ass)
     from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
     from clipmaker.keywords import hook_title as make_title
     from clipmaker.reframe import plan_reframe
@@ -329,7 +334,11 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     if o.get("on_preview"):
         track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
         clip["preview"] = preview_entry(track, off, ranges, cw if o["captions"] else [],
-                                        (out_w, out_h), (vinfo.width, vinfo.height))
+                                        (out_w, out_h), (vinfo.width, vinfo.height),
+                                        preview_captions(caps, style, out_w, out_h,
+                                                         SPLIT_MARGIN_V if split else None)
+                                        if o["captions"] else None)
+        clip["layout"] = "split" if split else "single"
         o["on_preview"](clip)
     t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,

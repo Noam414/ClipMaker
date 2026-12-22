@@ -149,6 +149,20 @@ main.project { max-width: 1180px; margin: 0 auto; padding: 16px 24px; }
 .clip:nth-child(3n+1) { transform: rotate(-1deg); } .clip:nth-child(3n+2) { transform: rotate(.8deg); }
 .clip:focus-within, .clip:has(details[open]) { transform: none; }
 .clip video { display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 12px; background: #222; border: 2.5px solid var(--ink); }
+/* Preview of a clip played from the source video while its MP4 renders (M10, preview.js) */
+.preview { position: relative; overflow: hidden; container-type: inline-size; border-radius: 12px; background: #222; border: 2.5px solid var(--ink); }
+.clip .preview video { position: absolute; top: 0; left: 0; max-width: none; aspect-ratio: auto; object-fit: fill; border: 0; border-radius: 0; transform-origin: 0 0; will-change: transform; }
+.pv-line, .pv-title { position: absolute; left: 4%; right: 4%; text-align: center; font-weight: 800; line-height: 1.2; word-spacing: .12em; pointer-events: none; }
+.pv-line > span > span { display: inline-block; }
+.pv-title { width: fit-content; max-width: 86%; margin: 0 auto; padding: .15em .4em; color: #101010; }
+.pv-bar { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; pointer-events: none; }
+.pv-play { position: absolute; inset: 0; width: 100%; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.pv-play::before { content: "▶"; display: grid; place-items: center; width: 58px; height: 58px; padding-left: 4px; border-radius: 50%; background: var(--sun); color: var(--ink); border: 2.5px solid var(--ink); font-size: 24px; }
+.playing .pv-play::before { visibility: hidden; }
+.pv-play:focus-visible { outline: 3px solid var(--sky); outline-offset: -6px; }
+.preview.broken::after { content: "This browser can't preview the original video. The finished clip will show up here."; position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; text-align: center; color: #fff; font-size: 14px; }
+.preview.broken > * { display: none; }
+.pv-note { margin: 6px 4px 0; font-size: 13px; color: var(--muted); }
 .badge { position: absolute; top: -14px; right: -12px; width: 62px; height: 62px; border-radius: 50%; background: var(--tomato-deep); color: #fff; border: 2.5px solid var(--ink);
   display: grid; place-items: center; text-align: center; font-weight: 800; font-size: 22px; box-shadow: 3px 3px 0 var(--ink); transform: rotate(10deg); z-index: 1; line-height: 1; }
 .badge small { display: block; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
