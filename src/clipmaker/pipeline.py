@@ -164,15 +164,19 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
                  on_preview: Callable[[dict], None] | None) -> None:
     """Preview first, then refine, then encode (M10, D-070). Fills in `result`.
 
-    1. Every clip is *planned* in parallel: its scene cuts, camera path and a preview with the
-       fast transcript's words, so all clips can be watched in the page.
-    2. Once the first preview is out, the refine pass (when on) re-transcribes clip by clip.
+    1. Every clip is *planned*: its scene cuts, camera path and a preview with the fast
+       transcript's words, so all clips can be watched in the page. The best clip goes first
+       with all cores to itself (~3x sooner than competing with others), then the rest in
+       parallel. In sections mode all start at once: they mostly wait for the network.
+    2. After the previews, the refine pass (when on) re-transcribes clip by clip, best first.
+       In sections mode it starts after the first one, while other sections download.
     3. Each clip is encoded as soon as its words are final, while later ones are refined."""
     from clipmaker.reframe import FaceDetector
     from clipmaker.refine import refine_clips, refine_model
     from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
 
     clips, timings, segments = result["clips"], result["timings"], result["transcript"]["segments"]
+    ranked = sorted(clips, key=lambda c: -c["score"])
     refining = bool(refine_model(refine))
     local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
     events: queue.SimpleQueue = queue.SimpleQueue()  # (kind, clip or None, value) for this thread
@@ -220,7 +224,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
 
     def refine_all() -> None:
         t0 = time.perf_counter()
-        result["refine"] = refine_clips(input_path, result["transcript"], clips, model=refine,
+        result["refine"] = refine_clips(input_path, result["transcript"], ranked, model=refine,
                                         on_clip=lambda c: events.put(("refined", c, snapshot())))
         timings["refine_seconds"] = round(time.perf_counter() - t0, 3)
         timings["refine_in_render"] = True  # it overlaps with, and is part of, render_seconds
@@ -246,8 +250,14 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     done = 0
     refine_over = not refining
     try:
-        for c in clips:
-            submit(pool, "planned", c, plan, c)
+        waiting = list(ranked)
+
+        def start_planning(n: int) -> None:
+            while waiting and n > 0:
+                c, n = waiting.pop(0), n - 1
+                submit(pool, "planned", c, plan, c)
+
+        start_planning(len(clips) if video_source else 1)
         while done < len(clips):
             kind, clip, value = events.get()
             if kind == "error":
@@ -255,9 +265,10 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             if kind == "planned":
                 if not planned_ids:  # M10: the first clip that can be watched in the page
                     timings["preview_ready_seconds"] = round(time.perf_counter() - started, 3)
-                    if refining:
-                        submit(refiner, "refine over", None, refine_all)
+                    start_planning(len(clips))
                 planned_ids.add(clip["id"])
+                if refining and len(planned_ids) == (1 if video_source else len(clips)):
+                    submit(refiner, "refine over", None, refine_all)
             elif kind == "refined":
                 final[clip["id"]] = value
             elif kind == "refine over":  # also when the model can't be used: keep the fast words
@@ -269,7 +280,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
                 if on_clip:
                     on_clip(clip)
             if kind != "encoded":
-                for c in clips:
+                for c in ranked:
                     cid = c["id"]
                     if cid in planned_ids and cid not in encoding and (refine_over or cid in final):
                         encoding.add(cid)

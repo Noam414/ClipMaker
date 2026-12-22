@@ -257,7 +257,9 @@ def test_previews_come_before_refine_and_clips_render_while_it_runs(tmp_path, mo
 
     result = run_pipeline(FIXTURES / gt["file"], tmp_path, language="en", on_preview=on_preview,
                           on_clip=lambda c: log.append("mp4"))
-    assert log[0] == "preview" and log.index("refine") < log.index("mp4")
+    assert log[:4] == ["preview", "preview", "refine", "mp4"]
+    best = max(result["clips"], key=lambda c: c["score"])["id"]
+    assert next(iter(previews)) == best  # the best clip is planned alone, before the others
     assert log.count("preview") == log.count("mp4") == len(result["clips"]) == 2
     for clip in result["clips"]:
         assert clip["text"] == "completely different words"
