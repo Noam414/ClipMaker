@@ -227,3 +227,73 @@ def test_preview_plays_in_the_browser(tmp_path):
         finish.set()
         server.should_exit = True
         thread.join(10)
+
+
+@pytest.mark.skipif(not MANIFEST.exists(), reason="run scripts/make_test_videos.py")
+def test_previews_come_before_refine_and_clips_render_while_it_runs(tmp_path, monkeypatch):
+    """D-070: the first preview uses the fast words, refine starts after it, and the MP4 gets
+    the refined words."""
+    from clipmaker import refine
+    from clipmaker.pipeline import run_pipeline
+
+    log = []
+    monkeypatch.setattr(refine, "refine_model", lambda override=None: "fake")
+
+    def fake_words(name, language):
+        log.append("refine")
+
+        def words(samples, offset):
+            return [{"start": round(offset + 1 + i * 0.4, 3), "end": round(offset + 1.3 + i * 0.4, 3), "word": w}
+                    for i, w in enumerate("completely different words".split())]
+        return words
+
+    monkeypatch.setattr(refine, "faster_whisper_words", fake_words)
+    gt = json.loads(MANIFEST.read_text())["fixtures"]["podcast_landscape"]
+    previews = {}
+
+    def on_preview(clip):
+        log.append("preview")
+        previews[clip["id"]] = clip
+
+    result = run_pipeline(FIXTURES / gt["file"], tmp_path, language="en", on_preview=on_preview,
+                          on_clip=lambda c: log.append("mp4"))
+    assert log[0] == "preview" and log.index("refine") < log.index("mp4")
+    assert log.count("preview") == log.count("mp4") == len(result["clips"]) == 2
+    for clip in result["clips"]:
+        assert clip["text"] == "completely different words"
+        assert "different" in (tmp_path / clip["captions_file"]).read_text()
+        assert "different" not in [w for w, _, _ in previews[clip["id"]]["preview"]["words"]]
+        assert "file" not in previews[clip["id"]] and clip["file"]
+    assert result["refine"] == {"model": "fake", "clips": 2}
+    assert result["timings"]["refine_in_render"] is True
+
+
+def test_an_error_while_refining_fails_the_run(tmp_path, monkeypatch):
+    if not MANIFEST.exists():
+        pytest.skip("run scripts/make_test_videos.py")
+    from clipmaker import refine
+    from clipmaker.pipeline import run_pipeline
+
+    monkeypatch.setattr(refine, "refine_model", lambda override=None: "fake")
+
+    def broken(name, language):
+        raise OSError("model download failed")
+
+    monkeypatch.setattr(refine, "faster_whisper_words", broken)
+    with pytest.raises(OSError, match="model download failed"):
+        run_pipeline(FIXTURES / "podcast_landscape.mp4", tmp_path, language="en")
+
+
+def test_merge_cuts_drops_near_duplicates():
+    from clipmaker.scenes import merge_cuts
+
+    assert merge_cuts([9.0, 4.033, 4.0, 6.5]) == [4.0, 6.5, 9.0]
+
+
+def test_speed_report_does_not_count_overlapping_refine_twice():
+    from clipmaker.metrics import speed_report
+
+    timings = {"transcribe_seconds": 10.0, "refine_seconds": 15.0, "refine_in_render": True, "render_seconds": 30.0}
+    rep = speed_report({"timings": timings, "clips": []}, 41.0, 600.0)
+    assert rep["stages_s"] == {"transcribe": 10.0, "render": 30.0, "other": 1.0}
+    assert rep["extrapolated_60min_s"] == 96.0  # (41 - 30) * 6 + 30

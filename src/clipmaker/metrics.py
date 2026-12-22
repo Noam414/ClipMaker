@@ -245,6 +245,8 @@ def speed_report(result: dict | None, elapsed: float, duration: float,
     if result is None or not duration:
         return None
     timings = dict(result.get("timings") or {})
+    if timings.get("refine_in_render"):  # D-070: runs while clips render; don't count it twice
+        timings.pop("refine_seconds", None)
     per_clip_keys = list(PER_CLIP_STAGES)
     if result.get("scene_cuts_scope") == "clips":  # scene detection only decodes the clips (D-013)
         per_clip_keys.append("scenes_seconds")

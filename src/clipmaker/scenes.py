@@ -70,3 +70,13 @@ def detect_scene_cuts_in(path: str | Path, spans: list[tuple[float, float]],
     for a, b in padded_ranges(spans, duration):
         cuts += detect_scene_cuts(path, threshold, start=a, end=b)
     return sorted(set(cuts))
+
+
+def merge_cuts(cuts: list[float], tolerance: float = 0.05) -> list[float]:
+    """Sorted cut times without repeats: clips scanned one by one can see the same cut in
+    their overlapping padding, a few milliseconds apart."""
+    out: list[float] = []
+    for t in sorted(cuts):
+        if not out or t - out[-1] > tolerance:
+            out.append(t)
+    return out

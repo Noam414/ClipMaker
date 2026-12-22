@@ -169,7 +169,7 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
             if row is None:
                 s.add(new)
             else:
-                row.title, row.file, row.data = new.title, new.file, new.data
+                row.title, row.text, row.file, row.data = new.title, new.text, new.file, new.data
             s.commit()
             stored[c["id"]] = (row or new).id
 

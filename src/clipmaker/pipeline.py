@@ -1,16 +1,17 @@
 """End-to-end pipeline: input video -> clips + clips.json.
 
 Stages (D-013 order): probe, transcribe (audio only), sentence segmentation + clip selection,
-scene-cut detection on the selected ranges only, dead-air removal, frame-accurate cut with a
-speaker-following 9:16 crop and burned-in captions.
+scene-cut detection on the selected ranges only and a speaker-following 9:16 crop (enough for
+a preview in the page), accurate captions, dead-air removal, frame-accurate cut and render.
 """
 from __future__ import annotations
 
 import json
 import os
+import queue
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -43,9 +44,9 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
-    `on_preview(clip)` (M10) is called from the render worker as soon as a clip's camera
-    path, kept ranges and caption words are known, before its MP4 is encoded; the entry
-    then has a `preview` dict (see `preview_entry`) and no `file` yet.
+    `on_preview(clip)` (M10) is called from a worker thread as soon as a clip can be watched
+    in the page, before refine and before its MP4 is encoded: a copy of the entry with a
+    `preview` dict (see `preview_entry`) and no `file` yet.
 
     `video_source(clip)` (M5.5 sections mode): `input_path` is then audio only, and the
     video of each selected clip comes from `video_source`, which returns a local file and
@@ -114,16 +115,20 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                 "duration": round(c.duration, 3), "text": c.text, "score": c.score,
                 "score_parts": parts[id(c)],
             })
+    # M10 (D-070): when clips are rendered, refine and scene detection run per clip in
+    # `render_clips`, off the path to the first preview; otherwise here.
+    rendering = bool(render and result["clips"] and (info.has_video or video_source))
+    if result["clips"] and not rendering:
         from clipmaker.refine import refine_model, refine_clips
 
-        if refine_model(refine) and result["clips"]:
+        if refine_model(refine):
             # D-049: the chosen clips only, re-transcribed with a stronger model (opt-in)
             report("refine", 0.51)
             t_refine = time.perf_counter()
             result["refine"] = refine_clips(input_path, result["transcript"], result["clips"],
                                             model=refine)
             result["timings"]["refine_seconds"] = round(time.perf_counter() - t_refine, 3)
-    if info.has_video and not video_source:
+    if info.has_video and not video_source and not rendering:
         # D-013 order: clips are chosen from the audio/transcript alone, so scene detection
         # only decodes the chosen ranges (+ padding). Without clips (no speech) the whole
         # video is scanned, so scene cuts are still reported.
@@ -140,70 +145,141 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     if video_source:
         result["scene_cuts"], result["scene_cuts_scope"] = [], "sections"
         result["video_source"] = "sections"
-    if render and result["clips"] and (info.has_video or video_source):
-        from clipmaker.reframe import FaceDetector
-        from clipmaker.scenes import detect_scene_cuts
-
-        cuts = result["scene_cuts"] or []
-        all_words = [w for seg in result["transcript"]["segments"] for w in seg["words"]]
+    if rendering:
         opts = dict(remove_dead_air=remove_dead_air, captions=captions, reframe=reframe,
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
                     hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
                     aspect=aspect, brand=brand or {})
-        preview_lock = threading.Lock()
-
-        def preview_ready(clip: dict) -> None:
-            with preview_lock:  # M10: the first clip that could play in a preview-first page
-                result["timings"].setdefault("preview_ready_seconds",
-                                             round(time.perf_counter() - started, 3))
-            if on_preview:
-                on_preview(clip)
-
-        opts["on_preview"] = preview_ready
-        local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
-
-        def render_one(clip: dict) -> None:
-            if reframe and not hasattr(local, "detector"):
-                local.detector = FaceDetector()
-            detector = getattr(local, "detector", None)
-            t_fetch = time.perf_counter()
-            if video_source:  # sections mode: this clip's video only, starting at `off`
-                src, off = video_source(clip)
-                src, off = Path(src), float(off)
-                vinfo = probe(src)
-                clip_cuts = [round(t + off, 3) for t in detect_scene_cuts(src)]
-                result["scene_cuts"].extend(clip_cuts)  # list.extend is atomic under the GIL
-                clip["source_offset"] = round(off, 3)
-            else:
-                src, off, vinfo, clip_cuts = input_path, 0.0, info, cuts
-            fetch_seconds = time.perf_counter() - t_fetch
-            render_clip_entry(clip, src, off, vinfo, all_words, result["transcript"]["segments"],
-                              clip_cuts, out_dir, detector, opts)
-            if video_source:
-                clip["timings"]["fetch_seconds"] = round(fetch_seconds, 3)
-
-        # Clips render in parallel (M5.5): ffmpeg's filter chain is mostly single-threaded,
-        # so two clips at once use the cores better than one. Progress is reported from
-        # this thread only, as clips finish.
-        clips = result["clips"]
-        workers = render_workers(len(clips))
-        result["render_workers"] = workers
-        report(f"render 0/{len(clips)}", 0.55)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(render_one, c): c for c in clips}
-            for done, fut in enumerate(as_completed(futures), 1):
-                fut.result()
-                if done == 1:  # M10: today a clip is first playable once its MP4 exists
-                    result["timings"]["first_clip_seconds"] = round(time.perf_counter() - started, 3)
-                if on_clip:
-                    on_clip(futures[fut])
-                report(f"render {done}/{len(clips)}", 0.55 + 0.43 * done / len(clips))
-    if video_source and result["scene_cuts"]:
-        result["scene_cuts"] = sorted(set(result["scene_cuts"]))
+        render_clips(result, input_path, info, out_dir, opts, refine, video_source,
+                     started, report, on_clip, on_preview)
     result["timings"]["render_seconds"] = round(time.perf_counter() - t0, 3)
     result["timings"]["total_seconds"] = round(time.perf_counter() - started, 3)
     (out_dir / "clips.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     return result
+
+
+def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict,
+                 refine: str | bool | None, video_source, started: float,
+                 report: Callable[[str, float], None], on_clip: Callable[[dict], None] | None,
+                 on_preview: Callable[[dict], None] | None) -> None:
+    """Preview first, then refine, then encode (M10, D-070). Fills in `result`.
+
+    1. Every clip is *planned* in parallel: its scene cuts, camera path and a preview with the
+       fast transcript's words, so all clips can be watched in the page.
+    2. Once the first preview is out, the refine pass (when on) re-transcribes clip by clip.
+    3. Each clip is encoded as soon as its words are final, while later ones are refined."""
+    from clipmaker.reframe import FaceDetector
+    from clipmaker.refine import refine_clips, refine_model
+    from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
+
+    clips, timings, segments = result["clips"], result["timings"], result["transcript"]["segments"]
+    refining = bool(refine_model(refine))
+    local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
+    events: queue.SimpleQueue = queue.SimpleQueue()  # (kind, clip or None, value) for this thread
+    sources: dict[str, tuple] = {}  # clip id -> (file, its offset, probe info, scene cuts, plan)
+    spent: dict[str, dict] = {}
+
+    def snapshot() -> list[dict]:  # refine edits the segments while other clips are encoded
+        return [{**s, "words": list(s["words"])} for s in segments]
+
+    raw = snapshot()
+
+    def plan(clip: dict) -> None:
+        if opts["reframe"] and not hasattr(local, "detector"):
+            local.detector = FaceDetector()
+        t0 = time.perf_counter()
+        if video_source:  # sections mode: this clip's video only, starting at `off`
+            src, off = video_source(clip)
+            src, off = Path(src), float(off)
+            vinfo = probe(src)
+            clip["source_offset"] = round(off, 3)
+        else:
+            src, off, vinfo = input_path, 0.0, info
+        t1 = time.perf_counter()
+        cuts = [round(t + off, 3) for t in detect_scene_cuts(src)] if video_source \
+            else detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
+        t2 = time.perf_counter()
+        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts)
+        spent[clip["id"]] = {"scenes_seconds": round(t2 - t1, 3),
+                             "reframe_seconds": round(time.perf_counter() - t2, 3)}
+        if video_source:
+            spent[clip["id"]]["fetch_seconds"] = round(t1 - t0, 3)
+        sources[clip["id"]] = (src, off, vinfo, cuts, planned)
+        # its own copy: the real entry gets its final words, title and file later
+        entry = dict(clip)
+        add_preview(entry, off, vinfo, raw, planned, opts)
+        if on_preview:
+            on_preview(entry)
+
+    def encode(clip: dict, segs: list[dict]) -> None:
+        src, off, vinfo, cuts, planned = sources[clip["id"]]
+        words = [w for seg in segs for w in seg["words"]]
+        render_clip_entry(clip, src, off, vinfo, words, segs, cuts, out_dir, None, opts,
+                          planned=planned)
+        clip["timings"].update(spent[clip["id"]])
+
+    def refine_all() -> None:
+        t0 = time.perf_counter()
+        result["refine"] = refine_clips(input_path, result["transcript"], clips, model=refine,
+                                        on_clip=lambda c: events.put(("refined", c, snapshot())))
+        timings["refine_seconds"] = round(time.perf_counter() - t0, 3)
+        timings["refine_in_render"] = True  # it overlaps with, and is part of, render_seconds
+
+    workers = render_workers(len(clips))
+    result["render_workers"] = workers
+    pool, refiner = ThreadPoolExecutor(max_workers=workers), ThreadPoolExecutor(max_workers=1)
+
+    def submit(where: ThreadPoolExecutor, kind: str, clip: dict | None, fn, *args) -> None:
+        def run() -> None:
+            try:
+                fn(*args)
+            except BaseException as exc:  # raised again in the calling thread
+                events.put(("error", clip, exc))
+            else:
+                events.put((kind, clip, None))
+        where.submit(run)
+
+    report("preview", 0.52)
+    planned_ids: set[str] = set()
+    final: dict[str, list[dict]] = {}  # clip id -> the segments its captions are made from
+    encoding: set[str] = set()
+    done = 0
+    refine_over = not refining
+    try:
+        for c in clips:
+            submit(pool, "planned", c, plan, c)
+        while done < len(clips):
+            kind, clip, value = events.get()
+            if kind == "error":
+                raise value
+            if kind == "planned":
+                if not planned_ids:  # M10: the first clip that can be watched in the page
+                    timings["preview_ready_seconds"] = round(time.perf_counter() - started, 3)
+                    if refining:
+                        submit(refiner, "refine over", None, refine_all)
+                planned_ids.add(clip["id"])
+            elif kind == "refined":
+                final[clip["id"]] = value
+            elif kind == "refine over":  # also when the model can't be used: keep the fast words
+                refine_over = True
+            elif kind == "encoded":
+                done += 1
+                if done == 1:  # the first downloadable MP4
+                    timings["first_clip_seconds"] = round(time.perf_counter() - started, 3)
+                if on_clip:
+                    on_clip(clip)
+            if kind != "encoded":
+                for c in clips:
+                    cid = c["id"]
+                    if cid in planned_ids and cid not in encoding and (refine_over or cid in final):
+                        encoding.add(cid)
+                        submit(pool, "encoded", c, encode, c, final.get(cid) or snapshot())
+            report(f"render {done}/{len(clips)}", 0.55 + 0.43 * done / len(clips))
+    finally:  # after an error: drop what hasn't started, wait for what has
+        pool.shutdown(wait=True, cancel_futures=True)
+        refiner.shutdown(wait=True, cancel_futures=True)
+    result["scene_cuts"] = merge_cuts([t for s in sources.values() for t in s[3]])
+    result["scene_cuts_scope"] = "sections" if video_source else "clips"
 
 
 def preview_entry(track: list[list[float]], off: float, ranges: list[list[float]],
@@ -247,57 +323,101 @@ RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "ke
 LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
 
 
-def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
-                      segments: list[dict], clip_cuts: list[float], out_dir: Path, detector,
-                      opts: dict, words: list[dict] | None = None, title: str | None = None,
-                      name: str | None = None) -> dict:
-    """Render one clip entry (`clip["start"]..clip["end"]` in source time) from `src`, whose
-    time 0 is `off` in the source, and fill in its clips.json fields. Shared by the pipeline
-    and by re-rendering an edited clip (M5): `words` replaces the transcript's words for the
-    captions (edited text, source times) and `title` the automatic hook title."""
-    from clipmaker.brand import apply_brand, fonts_dir_for, logo_box
-    from clipmaker.captions import (STYLES, SPLIT_MARGIN_V, caption_keywords, clip_words, group_words,
-                                    preview_captions, write_ass)
-    from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
-    from clipmaker.keywords import hook_title as make_title
-    from clipmaker.reframe import plan_reframe
-    from clipmaker.render import ASPECTS, center_crop, output_size, render_clip
-    from clipmaker.trim import cut_spans, drop_words_in, filler_spans, kept_ranges, output_duration, remap_words
+def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
+    """Render options with defaults, the aspect name and the output size."""
+    from clipmaker.render import ASPECTS, output_size
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
          "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {},
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
-    o["on_preview"] = opts.get("on_preview")  # a callable, not a stored render option
-    name = name or f"{clip['id']}.mp4"
+    o["brand"] = o["brand"] or {}
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
-    out_w, out_h = output_size(aspect)
-    if aspect != "9:16":  # the split panels are 9:8 halves of a 9:16 frame (D-032)
-        o["layout"] = "single"
+    if aspect != "9:16" or o["layout"] not in LAYOUTS:
+        o["layout"] = "single"  # the split panels are 9:8 halves of a 9:16 frame (D-032)
+    return o, aspect, output_size(aspect)
+
+
+def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], detector,
+              opts: dict) -> tuple:
+    """(centred crop, camera plan or None) of a clip; needs its start/end, not its words."""
+    from clipmaker.reframe import plan_reframe
+    from clipmaker.render import center_crop
+
+    o, _, (out_w, out_h) = clip_options(opts)
     crop = center_crop(vinfo.width, vinfo.height, out_w, out_h)
-    brand = o["brand"] or {}
+    plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
+                        [c - off for c in clip_cuts], detector, layout=o["layout"]) if o["reframe"] else None
+    return crop, plan
+
+
+def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dict,
+                 words: list[dict] | None = None, title: str | None = None) -> tuple:
+    """(kept ranges, cut fillers, words on the output timeline, caption lines, title, style)."""
+    from clipmaker.brand import apply_brand
+    from clipmaker.captions import STYLES, clip_words, group_words
+    from clipmaker.keywords import hook_title as make_title
+    from clipmaker.trim import cut_spans, drop_words_in, filler_spans, kept_ranges, remap_words
+
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
         if o["remove_dead_air"] else [[clip["start"], clip["end"]]]
     fillers = filler_spans(all_words, clip["start"], clip["end"]) if o["remove_dead_air"] else []
     if fillers:  # "um"/"uh" inside sentences, only where the refine pass gave real word times (D-051)
         ranges = cut_spans(ranges, fillers)
+    if not o["captions"]:
+        return ranges, fillers, [], [], title, None
+    source_words = words if words is not None else all_words
+    cw = remap_words(drop_words_in(clip_words(source_words, clip["start"], clip["end"]), fillers), ranges)
+    if title is None:
+        title = make_title(clip["text"]) if o["hook_title"] else ""
+    style = apply_brand(STYLES.get(o["caption_style"], STYLES["bold"]), o["brand"])
+    return ranges, fillers, cw, group_words(cw, 0.0), title, style
+
+
+def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tuple, opts: dict) -> None:
+    """Fill in `clip["preview"]` (and title, layout): what the page plays before the MP4 exists."""
+    from clipmaker.captions import SPLIT_MARGIN_V, preview_captions
+
+    o, _, size = clip_options(opts)
+    crop, plan = planned
+    split = bool(plan and plan.panels)
+    words = [w for seg in segments for w in seg["words"]]
+    ranges, _, cw, caps, title, style = caption_plan(clip, words, segments, o)
+    clip["title"], clip["layout"] = title or "", "split" if split else "single"
+    track = plan.track() if plan else [[clip["start"] - off, crop.x, crop.y, crop.w, crop.h]]
+    clip["preview"] = preview_entry(
+        track, off, ranges, cw, size, (vinfo.width, vinfo.height),
+        preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else None) if o["captions"] else None)
+
+
+def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
+                      segments: list[dict], clip_cuts: list[float], out_dir: Path, detector,
+                      opts: dict, words: list[dict] | None = None, title: str | None = None,
+                      name: str | None = None, planned: tuple | None = None) -> dict:
+    """Render one clip entry (`clip["start"]..clip["end"]` in source time) from `src`, whose
+    time 0 is `off` in the source, and fill in its clips.json fields. Shared by the pipeline
+    and by re-rendering an edited clip (M5): `words` replaces the transcript's words for the
+    captions (edited text, source times) and `title` the automatic hook title. `planned` is
+    `plan_clip`'s result when the camera path is already known (M10)."""
+    from clipmaker.brand import fonts_dir_for, logo_box
+    from clipmaker.captions import SPLIT_MARGIN_V, caption_keywords, write_ass
+    from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
+    from clipmaker.render import render_clip
+    from clipmaker.trim import output_duration
+
+    name = name or f"{clip['id']}.mp4"
     t_clip = time.perf_counter()
+    crop, plan = planned or plan_clip(clip, src, off, vinfo, clip_cuts, detector, opts)
+    o, aspect, (out_w, out_h) = clip_options(opts)
+    brand = o["brand"]
     s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
-    plan = plan_reframe(src, s0, s1, vinfo.width, vinfo.height, crop,
-                        [c - off for c in clip_cuts], detector,
-                        layout=o["layout"] if o["layout"] in LAYOUTS else "single") if o["reframe"] else None
     t_render = time.perf_counter()
     split = bool(plan and plan.panels)
     subs = None
     zoom_expr = None
     overlays = None
+    ranges, fillers, _, caps, title, style = caption_plan(clip, all_words, segments, o, words, title)
     if o["captions"]:
-        source_words = words if words is not None else all_words
-        cw = remap_words(drop_words_in(clip_words(source_words, clip["start"], clip["end"]), fillers), ranges)
-        caps = group_words(cw, 0.0)
-        if title is None:
-            title = make_title(clip["text"]) if o["hook_title"] else ""
-        style = apply_brand(STYLES.get(o["caption_style"], STYLES["bold"]), brand)
         ass_args = dict(style=style, keywords=o["keywords"], emoji=o["emoji"],
                         title=title or None, margin_v=SPLIT_MARGIN_V if split else None,
                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
@@ -331,15 +451,6 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                                                opacity=brand.get("logo_opacity", 1.0))]
     if brand:
         clip["brand"] = {k: (Path(v).name if k in ("logo", "font_file") else v) for k, v in brand.items()}
-    if o.get("on_preview"):
-        track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
-        clip["preview"] = preview_entry(track, off, ranges, cw if o["captions"] else [],
-                                        (out_w, out_h), (vinfo.width, vinfo.height),
-                                        preview_captions(caps, style, out_w, out_h,
-                                                         SPLIT_MARGIN_V if split else None)
-                                        if o["captions"] else None)
-        clip["layout"] = "split" if split else "single"
-        o["on_preview"](clip)
     t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,
                 plan.crop if plan else crop, subtitles=subs,

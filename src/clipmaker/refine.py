@@ -93,8 +93,9 @@ def merge_words(segments: list[dict], start: float, end: float, words: list[dict
 
 
 def refine_clips(input_path: str | Path, transcript: dict, clips: list[dict],
-                 words_fn=None, model: str | bool | None = None) -> dict | None:
+                 words_fn=None, model: str | bool | None = None, on_clip=None) -> dict | None:
     """Run the refine pass over `clips` (updates `transcript` and each clip's text in place).
+    `on_clip(clip)` is called after each one, so it can be rendered while the next is refined.
     Returns a summary for clips.json, or None when it is off or unavailable."""
     name = refine_model(model)
     if not clips or (words_fn is None and not name):
@@ -119,5 +120,7 @@ def refine_clips(input_path: str | Path, transcript: dict, clips: list[dict],
                   if w["end"] > clip["start"] + OVERLAP_S and w["start"] < clip["end"] - OVERLAP_S]
         if inside:
             clip["text"] = " ".join(inside)
+        if on_clip:
+            on_clip(clip)
     transcript["refined"] = [[c["start"], c["end"]] for c in clips]
     return {"model": name or "custom", "clips": len(clips)}
