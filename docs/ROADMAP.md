@@ -27,6 +27,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Preview first, part 1: each clip's preview data (camera path, kept ranges, caption words) is emitted before its MP4 is encoded; `preview_ready_s` in the eval (D-068)
 - [x] Preview first, part 2: store the preview on the clip row as it arrives; the project page plays it from the source (crop by CSS transform, kept ranges, live captions) before the MP4 exists (D-069)
 - [x] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background (D-070)
+- [ ] Decode each clip once: scene detection and frame sampling for the camera path read the same frames twice (~2 s each per clip on `long_talk`)
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] (Refine and scene detection are off the critical path since D-070.) Re-measure T_first for 10/30/60-min Hebrew and English videos on the server
