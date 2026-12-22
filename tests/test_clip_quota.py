@@ -80,7 +80,7 @@ def test_home_page_shows_clips_left(tmp_path, monkeypatch):
 def test_pipeline_respects_clip_cap(manifest, tmp_path):
     from clipmaker.pipeline import run_pipeline
 
-    gt = manifest["fixtures"]["long_talk"]
+    gt = manifest["fixtures"]["podcast_landscape"]  # 2 clips without a cap; also made in CI
     result = run_pipeline(Path(__file__).parent / "fixtures" / "videos" / gt["file"], tmp_path,
                           language="en", render=False, clip_cap=1)
     assert result["max_clips"] == 1 and len(result["clips"]) == 1
