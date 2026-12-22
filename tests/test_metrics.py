@@ -163,4 +163,4 @@ def test_first_preview_report_uses_measured_preview_ready():
     rep = m.first_preview_report(result, factor=6.0)
     assert rep["preview_ready_s"] == 25.0
     assert rep["preview_ready_60min_s"] == 75.0  # 10 * 6 + (25 - 10)
-    assert rep["time_to_first_preview_s"] == 40.0
+    assert rep["time_to_first_preview_s"] == 25.0 and rep["first_mp4_s"] == 40.0  # D-069

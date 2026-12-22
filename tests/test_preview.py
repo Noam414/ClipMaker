@@ -48,7 +48,7 @@ def test_preview_is_emitted_before_the_mp4_exists(tmp_path):
     t = result["timings"]
     assert t["clips_chosen_seconds"] <= t["preview_ready_seconds"] <= t["first_clip_seconds"] <= t["total_seconds"]
     rep = first_preview_report(result)
-    assert rep["preview_ready_s"] <= rep["time_to_first_preview_s"]
+    assert rep["time_to_first_preview_s"] == rep["preview_ready_s"] <= rep["first_mp4_s"]
 
 
 def test_preview_captions_lines_and_look():

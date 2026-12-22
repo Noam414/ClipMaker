@@ -271,8 +271,11 @@ def speed_report(result: dict | None, elapsed: float, duration: float,
 def first_preview_report(result: dict, factor: float = 1.0) -> dict:
     """M10 (docs/SPEED_PLAN.md): time until the first clip can be watched.
 
-    `time_to_first_preview_s` is what the product does today: a clip plays once its MP4
-    exists. `preview_floor_s` is what a preview-first page would reach with the current
+    `time_to_first_preview_s` is what the product does: since D-069 the page plays a clip
+    from the source as soon as its preview data exists (`preview_ready`; server side, the
+    page's 2 s polling comes on top). Older records have no such data; for them, and in
+    every history line before 2026-12-22, it is the first MP4, now `first_mp4_s`.
+    `preview_floor_s` is what a preview-first page would reach with the current
     stages: every clip's start/end and words are known (`clips_chosen`) plus the camera
     path of the fastest clip; refine, scenes and encoding move off the critical path.
     Both are also extrapolated to the target input length (`factor`): the time up to
@@ -288,12 +291,16 @@ def first_preview_report(result: dict, factor: float = 1.0) -> dict:
            "preview_floor_s": round(chosen + camera, 1),
            f"preview_floor_{int(SPEED_TARGET_MINUTES)}min_s": round(chosen * factor + camera, 1)}
     ready = timings.get("preview_ready_seconds")
-    if ready is not None:  # measured: the first clip's preview data existed (refine/scenes still before)
+    if ready is not None:
         out["preview_ready_s"] = round(ready, 1)
         out[f"preview_ready_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (ready - chosen), 1)
     if first is not None:
-        out["time_to_first_preview_s"] = round(first, 1)
-        out[f"first_preview_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (first - chosen), 1)
+        out["first_mp4_s"] = round(first, 1)
+        out[f"first_mp4_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (first - chosen), 1)
+    playable = ready if ready is not None else first
+    if playable is not None:
+        out["time_to_first_preview_s"] = round(playable, 1)
+        out[f"first_preview_{int(SPEED_TARGET_MINUTES)}min_s"] = round(chosen * factor + (playable - chosen), 1)
     out["first_preview_target_s"] = FIRST_PREVIEW_TARGET_S
     return out
 
@@ -369,7 +376,8 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
         summary["extrapolated_60min_s"] = speed.get("extrapolated_60min_s")
         summary["speed_stages_s"] = speed["stages_s"]
         for k in ("time_to_first_preview_s", "first_preview_60min_s", "preview_floor_s",
-                  "preview_floor_60min_s", "preview_ready_s", "preview_ready_60min_s"):
+                  "preview_floor_60min_s", "preview_ready_s", "preview_ready_60min_s",
+                  "first_mp4_s", "first_mp4_60min_s"):
             if k in speed:
                 summary[k] = speed[k]
     return summary

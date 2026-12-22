@@ -84,7 +84,8 @@ the "🎯 Accurate captions" toggle, shown when faster-whisper is installed (the
 sets how many speech recognizers run in parallel (default: one per CPU core).
 
 **Web app:** `clipmaker serve`, then open http://127.0.0.1:8000, drop a video on the page (or paste a
-direct link to a video file, or a YouTube/Twitch link and tick the rights box) and watch the progress bar; the clips are listed (with links to the MP4s) when the job is done.
+direct link to a video file, or a YouTube/Twitch link and tick the rights box) and watch the progress bar; each clip can be watched
+in the page as soon as it is chosen, played from your video, and its MP4 link appears when it has rendered.
 Uploads and clips are stored under `CLIPMAKER_DATA_DIR/projects/<id>/`. The web process runs
 one background worker; set `CLIPMAKER_WORKER=0` to turn it off. The database schema is created
 and upgraded automatically on start (Alembic migrations in `src/clipmaker/migrations`).

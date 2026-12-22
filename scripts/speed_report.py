@@ -3,8 +3,8 @@
     python3 scripts/speed_report.py /path/to/job/clips.json
 
 Prints one JSON object: the input length, each stage's seconds, when the clips were chosen,
-when the first clip MP4 was ready (`time_to_first_preview_s`, today's T_first), the
-preview-first floor (`preview_floor_s`) and the total. Jobs rendered before the M10
+when the first clip could be watched in the page (`time_to_first_preview_s`), when the
+first MP4 was ready (`first_mp4_s`), the preview-first floor (`preview_floor_s`) and the total. Jobs rendered before the M10
 milestones existed (no `clips_chosen_seconds`) still get the stage breakdown.
 """
 from __future__ import annotations
