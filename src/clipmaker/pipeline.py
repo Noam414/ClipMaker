@@ -7,6 +7,7 @@ a preview in the page), accurate captions, dead-air removal, frame-accurate cut 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import threading
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Callable
 
 from clipmaker.media import probe
+
+log = logging.getLogger(__name__)
 
 CLIPS_SCHEMA_VERSION = 1
 
@@ -247,6 +250,8 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     planned_ids: set[str] = set()
     final: dict[str, list[dict]] = {}  # clip id -> the segments its captions are made from
     encoding: set[str] = set()
+    settled: set[str] = set()  # planned or failed while planning
+    failed: list[tuple[str, BaseException]] = []
     done = 0
     refine_over = not refining
     try:
@@ -260,26 +265,39 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         start_planning(len(clips) if video_source else 1)
         while done < len(clips):
             kind, clip, value = events.get()
-            if kind == "error":
+            if kind == "error" and clip is None:  # refine itself broke, not one clip
                 raise value
+            if kind == "error":  # one clip failed: keep the others (found on the live server)
+                if len(failed) + 1 == len(clips):  # nothing rendered: the job fails, first error
+                    raise failed[0][1] if failed else value
+                log.warning("clip %s failed", clip["id"], exc_info=value)
+                clip.pop("file", None)
+                clip["error"] = clip_error_text(value)
+                failed.append((clip["id"], value))
+                done += 1
+                if on_clip:
+                    on_clip(clip)
+            if kind in ("planned", "error") and clip["id"] not in settled:
+                settled.add(clip["id"])
+                if len(settled) == 1:  # the first clip is planned alone; now the others
+                    start_planning(len(clips))
+                if refining and len(settled) == (1 if video_source else len(clips)):
+                    submit(refiner, "refine over", None, refine_all)
             if kind == "planned":
                 if not planned_ids:  # M10: the first clip that can be watched in the page
                     timings["preview_ready_seconds"] = round(time.perf_counter() - started, 3)
-                    start_planning(len(clips))
                 planned_ids.add(clip["id"])
-                if refining and len(planned_ids) == (1 if video_source else len(clips)):
-                    submit(refiner, "refine over", None, refine_all)
             elif kind == "refined":
                 final[clip["id"]] = value
             elif kind == "refine over":  # also when the model can't be used: keep the fast words
                 refine_over = True
             elif kind == "encoded":
                 done += 1
-                if done == 1:  # the first downloadable MP4
+                if "first_clip_seconds" not in timings:  # the first downloadable MP4
                     timings["first_clip_seconds"] = round(time.perf_counter() - started, 3)
                 if on_clip:
                     on_clip(clip)
-            if kind != "encoded":
+            if kind not in ("encoded", "error"):
                 for c in ranked:
                     cid = c["id"]
                     if cid in planned_ids and cid not in encoding and (refine_over or cid in final):
@@ -289,8 +307,16 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     finally:  # after an error: drop what hasn't started, wait for what has
         pool.shutdown(wait=True, cancel_futures=True)
         refiner.shutdown(wait=True, cancel_futures=True)
+    if failed:
+        result["failed_clips"] = len(failed)
     result["scene_cuts"] = merge_cuts([t for s in sources.values() for t in s[3]])
     result["scene_cuts_scope"] = "sections" if video_source else "clips"
+
+
+def clip_error_text(exc: BaseException) -> str:
+    """A short, one-line reason for a clip that failed, shown on its card."""
+    lines = [ln.strip() for ln in str(exc).splitlines() if ln.strip()]
+    return (f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__)[:300]
 
 
 def preview_entry(track: list[list[float]], off: float, ranges: list[list[float]],

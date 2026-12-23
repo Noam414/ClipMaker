@@ -218,6 +218,8 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
                 s.add(_clip_row(project_id, job_id, c))
         job = s.get(Job, job_id)
         job.status, job.stage, job.progress, job.finished_at = "done", "done", 1.0, utcnow()
+        if result.get("failed_clips"):  # the good clips stay; each failed one shows its error
+            job.stage = f"done, {result['failed_clips']} failed"
         scan = prescan_summary(result)
         if scan:  # shown on the results page; written after the run, so never a pipeline input
             job.options = {**(job.options or {}), "prescan": scan}

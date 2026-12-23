@@ -338,7 +338,9 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
     clip_reports = []
     for c in clips:
         rep = {"start": c["start"], "end": c["end"]}
-        if c.get("file"):
+        if c.get("error"):  # a clip the pipeline gave up on is an invalid output
+            rep.update(valid=False, error=c["error"])
+        elif c.get("file"):
             path = out_dir / c["file"]
             rep.update(check_output(path, (c.get("width", 1080), c.get("height", 1920))))
             if frames_dir is not None and path.is_file():

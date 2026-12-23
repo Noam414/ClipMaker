@@ -11,6 +11,7 @@
 {% set opts = (job.options or {}) if job else {} %}
 {% set n = clips|length %}
 {% set made = clips|selectattr("file")|list|length %}
+{% set nfail = clips|selectattr("data.error")|list|length %}
 <header class="top">
   <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
   <nav><a href="/#recent-videos">My videos</a><a class="chip" href="/#brand-kit">Brand kit</a>{% if request.state.user %}<a href="/account">Account</a><form class="signout" method="post" action="/logout"><button type="submit" title="Signed in as {{ request.state.user }}">Sign out ({{ request.state.user }})</button></form>{% endif %}</nav>
@@ -21,9 +22,10 @@
   <section class="phead">
     <div>
       {% if job and job.status == "done" %}
-      <h1>{% if clips %}🎉 {{ n }} clip{{ "" if n == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
+      <h1>{% if clips %}🎉 {{ n - nfail }} clip{{ "" if n - nfail == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
       <p>{% if clips %}Sorted best first. {{ {"9:16": "Tall 9:16", "1:1": "Square 1:1", "16:9": "Wide 16:9"}.get(opts.get("aspect", "9:16"), opts.get("aspect")) }},
          {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
+        {% if nfail %}<span class="err" id="failed">⚠️ {{ nfail }} clip{{ "" if nfail == 1 else "s" }} couldn't be made. The others are fine; the reason is on {{ "its" if nfail == 1 else "each" }} card.</span>{% endif %}
         {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
         {% if keep_hours %}<span class="clock" id="expiry">⏰ deleted {{ keep_hours|int }} h after upload{% if delete_in %} (in about {{ delete_in }}){% endif %}. Download the clips you want to keep.</span>{% endif %}</p>
       {% elif job and job.status == "failed" %}
@@ -62,6 +64,7 @@
     <article class="card clip" id="{{ c.key }}">
       <div class="badge" aria-label="Score {{ '%.0f'|format(c.score * 100) }} out of 100"><span>{{ "%.0f"|format(c.score * 100) }}<small>score</small></span></div>
       {% if c.file %}<video controls preload="metadata" playsinline{% if c.data.get("width") and c.data.get("height") %} style="aspect-ratio: {{ c.data["width"] }} / {{ c.data["height"] }}"{% endif %} src="/media/{{ project.id }}/{{ c.file }}"></video>
+      {% elif c.data.get("error") %}<div class="clip-failed" role="alert"><p>⚠️ This clip couldn't be made.</p><p class="why" dir="auto">{{ c.data["error"] }}</p></div>
       {% elif c.data.get("preview") %}{% set pv = c.data["preview"] %}
       <div class="preview" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
         <video preload="metadata" playsinline src="/media/{{ project.id }}/preview/{{ c.id }}"></video>

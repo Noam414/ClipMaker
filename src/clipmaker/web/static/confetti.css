@@ -151,6 +151,9 @@ main.project { max-width: 1180px; margin: 0 auto; padding: 16px 24px; }
 .clip video { display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 12px; background: #222; border: 2.5px solid var(--ink); }
 /* Preview of a clip played from the source video while its MP4 renders (M10, preview.js) */
 .preview { position: relative; overflow: hidden; container-type: inline-size; border-radius: 12px; background: #222; border: 2.5px solid var(--ink); }
+.clip-failed { aspect-ratio: 9 / 16; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 18px; border-radius: 12px; border: 2.5px dashed var(--bad); color: var(--bad); font-weight: 600; text-align: center; }
+.clip-failed .why { font-size: 13px; font-weight: 400; color: var(--ink); overflow-wrap: anywhere; }
+.phead span.err { display: block; }
 .clip .preview video { position: absolute; top: 0; left: 0; max-width: none; aspect-ratio: auto; object-fit: fill; border: 0; border-radius: 0; transform-origin: 0 0; will-change: transform; }
 .pv-line, .pv-title { position: absolute; left: 4%; right: 4%; text-align: center; font-weight: 800; line-height: 1.2; word-spacing: .12em; pointer-events: none; }
 .pv-line > span > span { display: inline-block; }
