@@ -171,3 +171,68 @@ https://forum.videohelp.com/showthread.php?p=2272919 ; fast-silero-vad https://p
 TEN VAD https://github.com/TEN-framework/ten-vad ; Moonshine v2 https://arxiv.org/abs/2602.12241 and
 https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/ ; Oracle GPU prices (third-party)
 https://gpufinder.dev/providers/oci
+
+## Links first: fetch only what the clips need, as fast as possible (owner 2026-12-23)
+
+Most users will paste a YouTube or Twitch link, so these items come **before** items 1–9 above.
+Same rules: A/B on the same VM, keep only what leaves the output unchanged.
+
+### Measured 2026-12-23 (agent VM, a blocked datacenter IP; YouTube via the `tv,web_embedded` clients of D-062; Big Buck Bunny, CC-BY, 10.5 min, deleted after)
+
+- From a blocked IP YouTube offers **no audio-only format**, only muxed HLS (`91`–`301`, ~4-s segments)
+  and the progressive `18` (360p, AAC-LC 128 kbit/s). Our `AUDIO_FORMAT` picks `18`: **keep it**.
+  It is both the best audio and the fastest: 5.3–6.3 s for the whole 10.5 min. `91` (HE-AAC 48 kbit/s)
+  took 11 s, and parallel range requests on `18` gained nothing (5.3 s).
+- **yt-dlp's extraction alone takes ~4.1 s** (`-J`: webpage, player JS, n-challenge with Node) and
+  today it runs again for the audio and for **every clip section**.
+- **A 30-s 1080p section: 38.8 s today**, because `--force-keyframes-at-cuts` re-encodes it with
+  yt-dlp's default x264 settings, which also costs a generation of quality. The same section without
+  that flag took 6.6 s. Straight from the stored HLS URL with `ffmpeg -ss 300 -i <m3u8> -t 30 -c copy`
+  it took **1.7 s**, and the file was byte-identical to yt-dlp's.
+- **The copy is frame-exact**: ffmpeg writes an MP4 edit list, so the frames before the cut are marked
+  "discard" and t=0 is the requested time. Audio cross-correlation against the re-encoded cut: offset
+  0.000 s, peak/median 1374. Video PSNR vs the re-encoded cut at t=0.5/10/15/20 s: best at offset 0
+  (39–47 dB, the rest being that cut's re-encode loss), 25–35 dB one frame either way. So the D-020
+  reason for forcing keyframes ("offset unknown") no longer holds, at least for HLS inputs.
+
+### Items, in order
+
+L1. **Extract once per job.** Run yt-dlp once with `-J` (anti-bot settings as today), save the info JSON in
+    the job folder, download the audio with `--load-info-json`, and give every section the format URLs
+    from it. That saves ~4 s per section and avoids repeating requests that get a datacenter IP rate-limited
+    (an HTTP 429 showed up in today's test). URLs expire after hours: on HTTP 403/410, extract again once.
+L2. **Sections by stream copy, not re-encode.** `ffmpeg -ss A -i <url> -t D -c copy` (HLS m3u8 or a
+    progressive URL; for separate DASH video and audio URLs: two inputs, each with its own `-ss`, then
+    `-map`). Check every section: cross-correlate its audio with the job's audio (we already have it). If
+    the offset is off by more than one frame, or there's no audio, fall back to today's
+    `--force-keyframes-at-cuts` path for that clip and log it. Quality check: the PSNR test above on
+    the fixture path, plus `face_inside_rate` and validity unchanged. Expected: ~38.8 s → ~2 s per clip.
+L3. **Twitch the same way** (VOD m3u8 from the same `-J`, ~10-s segments). Measure on one public VOD with a
+    30-s section, deleted right after (as for H-006: no copyrighted file kept or committed).
+L4. **Fetch a section's HLS segments in parallel** (the `hls.py` machinery of D-024 already fetches
+    only the needed segments): only if it gains ≥ 3 % on top of L2.
+L5. **Start every clip's section download as soon as the clips are chosen.** They are network-bound,
+    so they don't steal CPU from the best clip. Today they start in each clip's planning task.
+L6. **Transcribe while the audio downloads.** `18` is a progressive MP4: stream it through ffmpeg into VAD
+    chunks and the recognizers as it arrives. Same audio, same words; for an hour (~60 MB) it
+    overlaps ~10 s of download with transcription. Check that the transcript is identical.
+L7. **Cache by video ID** (platform + ID + format), for the retention window only (`CLIPMAKER_RETENTION_HOURS`):
+    the info JSON, the audio and its transcript (the transcript cache exists already, keyed by audio).
+    A second request for the same video skips the download and the transcription. It's server-side
+    only, and each visitor still gets only their own project.
+L8. **Video codec of sections:** when a format list offers H.264 and AV1/VP9 at the same resolution,
+    measure decode time on ARM and the quality of the final clip (PSNR/VMAF against the
+    higher-quality source). Prefer H.264 only if the clip is as good.
+
+Not allowed without the owner (changes what is chosen or shown): picking clips from YouTube's own
+auto-captions (yt-dlp `--write-auto-subs --sub-format json3 --skip-download` gives word times in
+seconds, without downloading audio; Hebrew quality unknown); a lower-bitrate audio format.
+
+Sources (2026-12-23): yt-dlp FAQ on `--force-keyframes-at-cuts` ("this process is slow")
+https://codeberg.org/ilapro53/yt-dlp/wiki/FAQ ; yt-dlp download options (`-N`, `--http-chunk-size`)
+https://mintlify.com/yt-dlp/yt-dlp/cli/download-options ; YouTube audio format table
+https://gist.github.com/AgentOak/34d47c65b1d28829bb17c24c04a0096f ; DASH index (sidx/Cues) for byte-range
+seeking https://docs.rs/dash-mpd/latest/dash_mpd/sidx/index.html ; json3 auto-caption word times
+https://sachachua.com/blog/2021/03/using-word-level-timing-information-when-editing-subtitles-or-captions-in-emacs/ ;
+audio offset by cross-correlation https://pypi.org/project/audio-offset-finder ; SABR-only formats warning
+https://github.com/yt-dlp/yt-dlp/issues/12482

@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-074: Links: one extraction per job and sections by stream copy, planned from measurements (2026-12-23)
+- Decision (plan, to be built by the nightly runs, SPEED_PLAN.md "Links first"): yt-dlp extracts a link once per job, and clip sections are cut by `ffmpeg -c copy` from the stored URL instead of `--download-sections --force-keyframes-at-cuts`. Each section's offset is checked by audio cross-correlation, with today's path as the fallback. The audio format stays `18`/bestaudio.
+- Measured on the agent VM (blocked IP, `tv,web_embedded`, a 10.5-min CC-BY video): extraction 4.1 s per yt-dlp run; a 30-s 1080p section 38.8 s today, 6.6 s without forced keyframes, 1.7 s by ffmpeg copy from the stored m3u8 (byte-identical to yt-dlp's copy). It is frame-exact (MP4 edit list; audio offset 0.000 s; PSNR best at offset 0). Audio: `18` 5.3–6.3 s (AAC-LC 128k) vs `91` 11 s (HE-AAC 48k).
+- Why: links are what most users submit; a clip's section was the slowest step of a link job, and the forced re-encode also cost quality.
+- Supersedes: the D-020 reason for `--force-keyframes-at-cuts` (unknown offset), once L2 is built and verified.
+- How to reverse: keep `fetch_section` as is (it stays as the fallback).
+
 ## D-073: No paid GPU for now; speed work only through quality-neutral CPU changes (owner, 2026-12-23)
 - Decision: the owner found an Oracle GPU (A10, about $2/hour, ~$1,460/month always on, third-party price lists) far too expensive. Speed work continues on the existing CPUs, and only changes that leave every output unchanged are allowed. The researched list, its order and the quality check for each item are in `docs/SPEED_PLAN.md` ("Owner decision 2026-12-23"); `scripts/bench_speed.py` is the fixed A/B measurement.
 - Alternatives considered: GPU server (cost); cloud ASR (data leaves the server, Hebrew quality unproven); a smaller refine model or 720p (lower quality). All stay owner decisions.

@@ -5,7 +5,7 @@ items, with a note in `DECISIONS.md` when the change is significant. Work top-do
 
 **Priority (owner, 2026-12-23): speed without any loss of quality, on the CPUs we have.** No paid GPU
 (too expensive). Next nights work through `docs/SPEED_PLAN.md` → "Owner decision 2026-12-23", items 1–9
-in order, one or two per night, each measured A/B on the same VM (`scripts/bench_speed.py`) and kept only
+in order (the "Links first" items L1–L8 before items 1–9), one or two per night, each measured A/B on the same VM (`scripts/bench_speed.py`) and kept only
 if every quality metric stays the same. These come before every other item below.
 
 **Priority (owner, 2026-12-03): (1) build Design 2 "Confetti" into the web app (M6.5), (2) long videos from links:**
@@ -33,7 +33,16 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Preview first, part 2: store the preview on the clip row as it arrives; the project page plays it from the source (crop by CSS transform, kept ranges, live captions) before the MP4 exists (D-069)
 - [x] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background (D-070)
 - [x] Each clip on its own (owner request 2026-12-23): plan → refine → encode per clip in parallel, refine model loaded once and preloaded, best clip at normal priority and the rest at lower `nice`, Moonshine tiny for picking when refine is on, analysis decodes without deblocking (D-072). long_talk: first MP4 38.0 → 21.6 s, all 63.4 → 42.8 s
-- [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST; details and quality checks in SPEED_PLAN.md):**
+- [ ] **Links first (owner 2026-12-23, DO BEFORE the list below; SPEED_PLAN.md "Links first"):** most users paste YouTube/Twitch links
+  - [ ] L1. Extract once per job (yt-dlp `-J` saved; ~4.1 s saved per section, fewer bot-check requests)
+  - [ ] L2. Sections by `ffmpeg -c copy` from the stored URL, offset checked by audio cross-correlation, fallback to re-encode (measured 38.8 s → 1.7 s per 30-s 1080p section, frame-exact)
+  - [ ] L3. Twitch the same way
+  - [ ] L4. Parallel HLS segments for a section (only if ≥ 3 % on top of L2)
+  - [ ] L5. All sections start downloading as soon as the clips are chosen
+  - [ ] L6. Transcribe while the audio downloads (same words)
+  - [ ] L7. Cache info/audio/transcript by video ID for the retention window
+  - [ ] L8. Section codec: H.264 vs AV1/VP9 decode cost on ARM, only if the clip is as good
+- [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**
   - [ ] 1. The MP4 a user clicks Download/Post on goes first
   - [ ] 2. Decode each clip once for scene detection + face sampling (~2.7 core-s per clip)
   - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
