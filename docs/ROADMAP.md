@@ -34,6 +34,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background (D-070)
 - [x] Each clip on its own (owner request 2026-12-23): plan → refine → encode per clip in parallel, refine model loaded once and preloaded, best clip at normal priority and the rest at lower `nice`, Moonshine tiny for picking when refine is on, analysis decodes without deblocking (D-072). long_talk: first MP4 38.0 → 21.6 s, all 63.4 → 42.8 s
 - [ ] **Links first (owner 2026-12-23, DO BEFORE the list below; SPEED_PLAN.md "Links first"):** most users paste YouTube/Twitch links
+  - [ ] L0. (Owner decision, FIRST) YouTube links: pick moments from YouTube's captions (no audio download, no full transcription); then each clip's section is transcribed by our ASR, its start/end re-snapped to our sentences, and all clip words/captions are ours. Fallback to the audio path (no captions, Twitch, low coverage) (D-075)
   - [ ] L1. Extract once per job (yt-dlp `-J` saved; ~4.1 s saved per section, fewer bot-check requests)
   - [ ] L2. Sections by `ffmpeg -c copy` from the stored URL, offset checked by audio cross-correlation, fallback to re-encode (measured 38.8 s → 1.7 s per 30-s 1080p section, frame-exact)
   - [ ] L3. Twitch the same way

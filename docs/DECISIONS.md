@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-075: YouTube's captions choose the moments; our ASR makes every clip's words (owner, 2026-12-23)
+- Decision (owner): for YouTube links, the first selection of moments uses YouTube's own captions (uploaded ones first, else auto-generated, `json3` with word times), fetched in the single extraction of D-074, so neither the audio nor the full transcription are on the path. After that, each chosen clip's section is transcribed by our ASR (fast engine for the preview, refine for the MP4; for Hebrew, the Zipformer on the section). Its boundaries are re-snapped to our sentences, and every word shown in a clip is ours. Fallback to the audio path when captions are missing or poor, and for Twitch. Build plan and quality gates: SPEED_PLAN.md, item L0.
+- Alternatives considered: our own full transcription (today, about a minute for an hour of audio on CPU); YouTube's captions as the clip captions too (rejected by the owner: not accurate enough).
+- Why: most users paste YouTube links; the full transcription is the largest fixed cost of a long video, and only the chosen moments need accurate words.
+- Risks to check when building it: auto captions without punctuation (sentence splitting, hence the re-snap); videos with no or wrong-language captions (fallback); the subtitle request hitting the bot check from datacenter IPs (the `tv,web_embedded` clients; fallback); loss of audio-only signals in ranking (`rescore` uses text only today, so none now).
+- How to reverse: a setting `CLIPMAKER_YT_CAPTIONS=0` (to add with L0) keeps the audio path for every link.
+
 ## D-074: Links: one extraction per job and sections by stream copy, planned from measurements (2026-12-23)
 - Decision (plan, to be built by the nightly runs, SPEED_PLAN.md "Links first"): yt-dlp extracts a link once per job, and clip sections are cut by `ffmpeg -c copy` from the stored URL instead of `--download-sections --force-keyframes-at-cuts`. Each section's offset is checked by audio cross-correlation, with today's path as the fallback. The audio format stays `18`/bestaudio.
 - Measured on the agent VM (blocked IP, `tv,web_embedded`, a 10.5-min CC-BY video): extraction 4.1 s per yt-dlp run; a 30-s 1080p section 38.8 s today, 6.6 s without forced keyframes, 1.7 s by ffmpeg copy from the stored m3u8 (byte-identical to yt-dlp's copy). It is frame-exact (MP4 edit list; audio offset 0.000 s; PSNR best at offset 0). Audio: `18` 5.3–6.3 s (AAC-LC 128k) vs `91` 11 s (HE-AAC 48k).

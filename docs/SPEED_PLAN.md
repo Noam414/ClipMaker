@@ -195,6 +195,42 @@ Same rules: A/B on the same VM, keep only what leaves the output unchanged.
   (39–47 dB, the rest being that cut's re-encode loss), 25–35 dB one frame either way. So the D-020
   reason for forcing keyframes ("offset unknown") no longer holds, at least for HLS inputs.
 
+### Owner decision 2026-12-23: YouTube's captions for the first selection, our own words for the clips
+
+The owner decided: for a YouTube link, the first selection of moments may use **YouTube's own captions**
+(no audio download and no full transcription; seconds instead of about a minute for an hour). Once the
+moments are chosen and their sections are downloaded, **every word a clip shows comes from our own
+ASR on that clip's audio**: accurate captions, never YouTube's. (D-075)
+
+L0. **Build this first, before L1.**
+    - **Fetch:** in the same `-J` extraction as L1, take the video's language and its subtitles: uploaded ones in
+      that language first, else the auto-generated ones. Format `json3` (word-level times on auto captions),
+      or `srv3`/`vtt` as a fallback. Parse them into transcript segments with words (`source: "youtube"`), and
+      keep them out of the transcript cache, which is keyed by our audio.
+    - **Select** with the usual pipeline (sentences → candidates → rescore → `select_clips`). Auto captions
+      in English mostly have **no punctuation**, and `segment.split_sentences` splits on punctuation, so
+      sentences there come only from caption-event gaps. That's fine for choosing *where*, not for the
+      exact cut (next step).
+    - **Then, per chosen clip,** download its section (L2; the pad is 2 s today, use ~4 s here so a
+      sentence that runs over still fits) and transcribe **the section's audio** with our engines: the fast
+      ASR for the preview words (Moonshine for English, the Zipformer for Hebrew: under a second for 35 s),
+      and the refine model for the MP4 (English `small.en`; Hebrew has no refine model yet, so its words
+      come from the Zipformer run on the section). Then:
+      **re-snap the clip's start and end** to our own sentence boundaries inside the section,
+      cut dead air and fillers from our words, and set the clip's `text`/title from our words. The
+      preview is shown only once our fast words exist, never with YouTube's words.
+    - **Fall back** to today's path (audio download + our full transcription) when there are no captions
+      in the video's language, the subtitle fetch fails, it is Twitch (no captions), or the captions cover
+      less than ~80 % of the speech.
+    - **Quality gates:** a fixture test that builds YouTube-like captions from a fixture's ground truth (lower-case,
+      no punctuation, ~3-s caption events, a few word errors) and runs the caption path. `boundary_accuracy`,
+      `hook_start_rate`, `dead_air_remaining_s` and `clip_caption_wer` must be at least as good as the
+      audio path on the same fixture. Every clip's text must come from our ASR (assert that no word has
+      `source: "youtube"` in the final clips). Measure on one real CC-licensed YouTube talk with captions
+      (metadata + captions + one 30-s section, deleted after): time until the clips are chosen and until the
+      first preview, against today's path.
+    - Record in clips.json `"selection_source": "youtube_captions" | "asr"`, and show it in the speed report.
+
 ### Items, in order
 
 L1. **Extract once per job.** Run yt-dlp once with `-J` (anti-bot settings as today), save the info JSON in
@@ -224,9 +260,8 @@ L8. **Video codec of sections:** when a format list offers H.264 and AV1/VP9 at 
     measure decode time on ARM and the quality of the final clip (PSNR/VMAF against the
     higher-quality source). Prefer H.264 only if the clip is as good.
 
-Not allowed without the owner (changes what is chosen or shown): picking clips from YouTube's own
-auto-captions (yt-dlp `--write-auto-subs --sub-format json3 --skip-download` gives word times in
-seconds, without downloading audio; Hebrew quality unknown); a lower-bitrate audio format.
+Not allowed without the owner: a lower-bitrate audio format. (Picking clips from YouTube's captions was
+allowed by the owner on 2026-12-23, see L0. Captions shown in a clip must still always be ours.)
 
 Sources (2026-12-23): yt-dlp FAQ on `--force-keyframes-at-cuts` ("this process is slow")
 https://codeberg.org/ilapro53/yt-dlp/wiki/FAQ ; yt-dlp download options (`-N`, `--http-chunk-size`)
