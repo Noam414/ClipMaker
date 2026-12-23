@@ -10,6 +10,10 @@ from clipmaker.media import MediaError, require_tool
 DEFAULT_THRESHOLD = 10.0  # scdet score (0-100); hard cuts in real footage typically score > 15
 MIN_GAP_S = 0.5  # merge detections closer than this (flashes, fades)
 
+# Frames decoded only to be analysed at low resolution skip H.264's deblocking filter: ~17 %
+# less decode CPU per clip (M10), and invisible after downscaling. Ignored by other codecs.
+ANALYSIS_DECODE = ["-skip_loop_filter", "all"]
+
 _TIME_RE = re.compile(r"lavfi\.scd\.time:\s*([0-9.]+)")
 
 
@@ -38,7 +42,7 @@ def detect_scene_cuts(path: str | Path, threshold: float = DEFAULT_THRESHOLD,
     if end is not None:
         seek += ["-t", f"{max(0.0, end - offset):.3f}"]
     proc = subprocess.run(
-        [ffmpeg, "-hide_banner", "-nostats", *seek, "-i", str(path), "-an",
+        [ffmpeg, "-hide_banner", "-nostats", *ANALYSIS_DECODE, *seek, "-i", str(path), "-an",
          "-vf", f"scale=320:-2,scdet=threshold={threshold}", "-f", "null", "-"],
         capture_output=True, text=True,
     )

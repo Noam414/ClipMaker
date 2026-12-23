@@ -6,6 +6,7 @@ a preview in the page), accurate captions, dead-air removal, frame-accurate cut 
 """
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -22,6 +23,10 @@ from clipmaker.media import probe
 log = logging.getLogger(__name__)
 
 CLIPS_SCHEMA_VERSION = 1
+
+
+BACKGROUND_NICE = 10  # the clips after the best one (D-072)
+REFINE_NICE = 5
 
 
 def render_workers(n_clips: int) -> int:
@@ -77,10 +82,18 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
         from clipmaker.transcribe import transcribe as run_asr
 
         report("transcribe", 0.02)
+        from clipmaker.refine import available as refine_available
+        from clipmaker.refine import preload, refine_model
+
+        # D-072: with accurate captions on, the fast words only choose the clips
+        selection_only = bool(refine_model(refine) and refine_available())
+        if render:  # M10: the refine model loads while the main transcription runs
+            preload(refine, language)
 
         # inputs over an hour are pre-scanned unless `thorough` (D-045)
         result["transcript"] = run_asr(input_path, language=language,
-                                       prescan=False if thorough else None).to_dict()
+                                       prescan=False if thorough else None,
+                                       selection_only=selection_only).to_dict()
     result["timings"]["transcribe_seconds"] = round(time.perf_counter() - t0, 3) if info_ok else None
     if result["transcript"] and result["transcript"].get("cached"):
         result["timings"]["transcript_cached"] = True
@@ -161,35 +174,87 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     return result
 
 
+def lower_thread_priority(nice: int) -> None:
+    """Make the calling thread (and the ffmpeg processes it starts, which inherit it) yield
+    the CPU to normal-priority work. Linux only; elsewhere a no-op."""
+    if nice <= 0 or not hasattr(os, "setpriority") or not hasattr(threading, "get_native_id"):
+        return
+    try:
+        current = os.getpriority(os.PRIO_PROCESS, threading.get_native_id())
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), min(19, current + nice))
+    except OSError:
+        pass
+
+
+class Workers:
+    """`n` threads running tasks by priority (lowest first, then in order of submission), so a
+    clip that can be finished (encoded) goes before one that is only being planned. `nice`
+    lowers the threads' OS priority, so they use only the CPU other work leaves free."""
+
+    def __init__(self, n: int, name: str = "clip", nice: int = 0):
+        self.nice = nice
+        self.tasks: queue.PriorityQueue = queue.PriorityQueue()
+        self.order = itertools.count()
+        self.threads = [threading.Thread(target=self._run, name=f"{name}-{i}", daemon=True)
+                        for i in range(n)]
+        for t in self.threads:
+            t.start()
+
+    def submit(self, priority: tuple, fn) -> None:
+        self.tasks.put((priority, next(self.order), fn))
+
+    def _run(self) -> None:
+        lower_thread_priority(self.nice)
+        while True:
+            _, _, fn = self.tasks.get()
+            if fn is None:
+                return
+            fn()
+
+    def shutdown(self) -> None:
+        """Drop the tasks that haven't started, wait for the running ones."""
+        try:
+            while True:
+                self.tasks.get_nowait()
+        except queue.Empty:
+            pass
+        for _ in self.threads:
+            self.tasks.put(((-1,), next(self.order), None))
+        for t in self.threads:
+            t.join()
+
+
 def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict,
                  refine: str | bool | None, video_source, started: float,
                  report: Callable[[str, float], None], on_clip: Callable[[dict], None] | None,
                  on_preview: Callable[[dict], None] | None) -> None:
-    """Preview first, then refine, then encode (M10, D-070). Fills in `result`.
+    """Every clip goes plan -> refine -> encode on its own, all clips in parallel (M10, D-072).
+    Fills in `result`.
 
-    1. Every clip is *planned*: its scene cuts, camera path and a preview with the fast
-       transcript's words, so all clips can be watched in the page. The best clip goes first
-       with all cores to itself (~3x sooner than competing with others), then the rest in
-       parallel. In sections mode all start at once: they mostly wait for the network.
-    2. After the previews, the refine pass (when on) re-transcribes clip by clip, best first.
-       In sections mode it starts after the first one, while other sections download.
-    3. Each clip is encoded as soon as its words are final, while later ones are refined."""
+    - Plan: scene cuts, camera path and a preview with the fast transcript's words, so the
+      clip can be watched in the page. The best clip is planned first, with the planning
+      workers to itself; then the others (in sections mode all at once: they mostly wait for
+      the network).
+    - Refine (accurate captions, when on): the best clip's starts with its planning; the
+      others' once it is planned, on their own workers (`refine.refine_parallelism`).
+    - Encode: as soon as a clip is planned and refined. Encodes go before plans.
+    The best clip runs at normal priority, the rest at a lower one (`BACKGROUND_NICE`,
+    `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free."""
     from clipmaker.reframe import FaceDetector
-    from clipmaker.refine import refine_clips, refine_model
+    from clipmaker.refine import ClipRefiner, refine_model, refine_parallelism
     from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
 
     clips, timings, segments = result["clips"], result["timings"], result["transcript"]["segments"]
     ranked = sorted(clips, key=lambda c: -c["score"])
-    refining = bool(refine_model(refine))
+    rank = {c["id"]: i for i, c in enumerate(ranked)}
+    refiner = ClipRefiner(input_path, result["transcript"], refine) if refine_model(refine) else None
+    if refiner is not None and not refiner.usable:
+        refiner = None
     local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
-    events: queue.SimpleQueue = queue.SimpleQueue()  # (kind, clip or None, value) for this thread
+    events: queue.SimpleQueue = queue.SimpleQueue()  # (kind, clip, value) for this thread
     sources: dict[str, tuple] = {}  # clip id -> (file, its offset, probe info, scene cuts, plan)
     spent: dict[str, dict] = {}
-
-    def snapshot() -> list[dict]:  # refine edits the segments while other clips are encoded
-        return [{**s, "words": list(s["words"])} for s in segments]
-
-    raw = snapshot()
+    raw = [{**s, "words": list(s["words"])} for s in segments]  # the fast words, for previews
 
     def plan(clip: dict) -> None:
         if opts["reframe"] and not hasattr(local, "detector"):
@@ -218,95 +283,107 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         if on_preview:
             on_preview(entry)
 
-    def encode(clip: dict, segs: list[dict]) -> None:
+    def refine_one(clip: dict) -> None:
+        t0 = time.perf_counter()
+        refiner(clip)  # False (no model after all): the clip keeps the fast words
+        spent.setdefault(f"refine:{clip['id']}", {})["refine_seconds"] = round(time.perf_counter() - t0, 3)
+
+    def encode(clip: dict) -> None:
         src, off, vinfo, cuts, planned = sources[clip["id"]]
+        segs = refiner.snapshot() if refiner else raw
         words = [w for seg in segs for w in seg["words"]]
         render_clip_entry(clip, src, off, vinfo, words, segs, cuts, out_dir, None, opts,
                           planned=planned)
-        clip["timings"].update(spent[clip["id"]])
-
-    def refine_all() -> None:
-        t0 = time.perf_counter()
-        result["refine"] = refine_clips(input_path, result["transcript"], ranked, model=refine,
-                                        on_clip=lambda c: events.put(("refined", c, snapshot())))
-        timings["refine_seconds"] = round(time.perf_counter() - t0, 3)
-        timings["refine_in_render"] = True  # it overlaps with, and is part of, render_seconds
+        clip["timings"].update(spent[clip["id"]], **spent.get(f"refine:{clip['id']}", {}))
 
     workers = render_workers(len(clips))
     result["render_workers"] = workers
-    pool, refiner = ThreadPoolExecutor(max_workers=workers), ThreadPoolExecutor(max_workers=1)
+    # D-072: the best clip runs at normal priority; the other clips' planning and encoding
+    # (nice 10) and every refine (nice 5) only take the CPU it leaves free, so the first MP4
+    # comes as soon as possible and no core idles meanwhile.
+    lead, pool = Workers(1, "lead"), Workers(workers, nice=BACKGROUND_NICE)
+    refine_pool = Workers(min(refine_parallelism()[0], len(clips)), "refine",
+                          nice=REFINE_NICE) if refiner else None
 
-    def submit(where: ThreadPoolExecutor, kind: str, clip: dict | None, fn, *args) -> None:
+    def pool_for(c: dict) -> Workers:
+        return lead if rank[c["id"]] == 0 else pool
+
+    def submit(where: Workers, priority: tuple, kind: str, clip: dict, fn) -> None:
         def run() -> None:
             try:
-                fn(*args)
-            except BaseException as exc:  # raised again in the calling thread
+                fn(clip)
+            except BaseException as exc:  # handled in the calling thread
                 events.put(("error", clip, exc))
             else:
                 events.put((kind, clip, None))
-        where.submit(run)
+        where.submit(priority, run)
 
     report("preview", 0.52)
+    t_refine = time.perf_counter()
     planned_ids: set[str] = set()
-    final: dict[str, list[dict]] = {}  # clip id -> the segments its captions are made from
+    refined: set[str] = set() if refiner else {c["id"] for c in clips}
     encoding: set[str] = set()
     settled: set[str] = set()  # planned or failed while planning
     failed: list[tuple[str, BaseException]] = []
     done = 0
-    refine_over = not refining
     try:
-        waiting = list(ranked)
-
-        def start_planning(n: int) -> None:
-            while waiting and n > 0:
-                c, n = waiting.pop(0), n - 1
-                submit(pool, "planned", c, plan, c)
-
-        start_planning(len(clips) if video_source else 1)
+        first = ranked if video_source else ranked[:1]
+        for c in first:
+            submit(pool_for(c), (1, rank[c["id"]]), "planned", c, plan)
+        if refiner:  # the best clip's refine runs alongside its planning; the others' after
+            for c in (ranked if video_source else ranked[:1]):
+                submit(refine_pool, (rank[c["id"]],), "refined", c, refine_one)
         while done < len(clips):
             kind, clip, value = events.get()
-            if kind == "error" and clip is None:  # refine itself broke, not one clip
-                raise value
-            if kind == "error":  # one clip failed: keep the others (found on the live server)
+            cid = clip["id"]
+            if kind == "error":  # one clip failed: keep the others (D-071)
+                if cid in [f for f, _ in failed]:
+                    continue  # its refine and its plan both failed: counted once
                 if len(failed) + 1 == len(clips):  # nothing rendered: the job fails, first error
                     raise failed[0][1] if failed else value
-                log.warning("clip %s failed", clip["id"], exc_info=value)
+                log.warning("clip %s failed", cid, exc_info=value)
                 clip.pop("file", None)
                 clip["error"] = clip_error_text(value)
-                failed.append((clip["id"], value))
+                failed.append((cid, value))
                 done += 1
                 if on_clip:
                     on_clip(clip)
-            if kind in ("planned", "error") and clip["id"] not in settled:
-                settled.add(clip["id"])
-                if len(settled) == 1:  # the first clip is planned alone; now the others
-                    start_planning(len(clips))
-                if refining and len(settled) == (1 if video_source else len(clips)):
-                    submit(refiner, "refine over", None, refine_all)
+            if kind in ("planned", "error") and cid not in settled:
+                settled.add(cid)
+                if len(settled) == 1 and not video_source:  # the best clip is planned; now the others
+                    for c in ranked[1:]:
+                        submit(pool, (1, rank[c["id"]]), "planned", c, plan)
+                        if refiner:
+                            submit(refine_pool, (rank[c["id"]],), "refined", c, refine_one)
             if kind == "planned":
                 if not planned_ids:  # M10: the first clip that can be watched in the page
                     timings["preview_ready_seconds"] = round(time.perf_counter() - started, 3)
-                planned_ids.add(clip["id"])
+                planned_ids.add(cid)
             elif kind == "refined":
-                final[clip["id"]] = value
-            elif kind == "refine over":  # also when the model can't be used: keep the fast words
-                refine_over = True
+                refined.add(cid)
+                if refiner and len(refined) == len(clips):
+                    timings["refine_seconds"] = round(time.perf_counter() - t_refine, 3)
             elif kind == "encoded":
                 done += 1
                 if "first_clip_seconds" not in timings:  # the first downloadable MP4
                     timings["first_clip_seconds"] = round(time.perf_counter() - started, 3)
                 if on_clip:
                     on_clip(clip)
-            if kind not in ("encoded", "error"):
-                for c in ranked:
-                    cid = c["id"]
-                    if cid in planned_ids and cid not in encoding and (refine_over or cid in final):
-                        encoding.add(cid)
-                        submit(pool, "encoded", c, encode, c, final.get(cid) or snapshot())
+            failed_ids = {f for f, _ in failed}
+            for c in ranked:
+                c_id = c["id"]
+                if c_id in planned_ids and c_id in refined and c_id not in encoding | failed_ids:
+                    encoding.add(c_id)
+                    submit(pool_for(c), (0, rank[c_id]), "encoded", c, encode)
             report(f"render {done}/{len(clips)}", 0.55 + 0.43 * done / len(clips))
     finally:  # after an error: drop what hasn't started, wait for what has
-        pool.shutdown(wait=True, cancel_futures=True)
-        refiner.shutdown(wait=True, cancel_futures=True)
+        lead.shutdown()
+        pool.shutdown()
+        if refine_pool:
+            refine_pool.shutdown()
+    if refiner:
+        result["refine"] = refiner.summary()
+        timings["refine_in_render"] = True  # it overlaps with, and is part of, render_seconds
     if failed:
         result["failed_clips"] = len(failed)
     result["scene_cuts"] = merge_cuts([t for s in sources.values() for t in s[3]])

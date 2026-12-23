@@ -71,6 +71,8 @@ link to a video file (`clipmaker https://example.com/talk.mp4 --out clips`; up t
 addresses only), or an HLS stream link (`….m3u8`, not live or encrypted): then only the audio is fetched first and,
 after the clips are picked, only the stream segments they cover. The first run downloads the speech models (Whisper base ~200 MB for Hebrew and language detection,
 Moonshine base ~240 MB for English) and a small face detector (~230 KB) into `.cache/models`.
+With accurate captions on, English clips are picked from a Moonshine tiny transcript and their
+captions come from the refine pass (D-072); `CLIPMAKER_EN_ENGINE=moonshine-base` keeps base for picking too.
 `CLIPMAKER_EN_ENGINE=whisper` uses Whisper for English too; `CLIPMAKER_WHISPER_MODEL=tiny` picks a smaller,
 less accurate Whisper.
 

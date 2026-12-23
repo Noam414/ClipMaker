@@ -165,6 +165,22 @@ def load_audio(path: str | Path):
         os.rmdir(tmp)
 
 
+def load_audio_range(path: str | Path, start: float, end: float):
+    """(samples, start) for [start, end) of `path`: mono 16 kHz float32 in [-1, 1], decoded
+    from that range only (the refine pass needs a clip's audio, not the whole input's)."""
+    import numpy as np
+
+    start = max(0.0, start)
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{start:.3f}", "-i", str(path),
+         "-t", f"{max(end - start, 0.01):.3f}", "-vn", "-f", "f32le", "-ac", "1",
+         "-ar", str(SAMPLE_RATE), "-"], capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg audio decode failed: {proc.stderr.decode(errors='replace')[:300]}")
+    samples = np.frombuffer(proc.stdout[:len(proc.stdout) // 4 * 4], dtype=np.float32)
+    return clipped(samples[:int(round((end - start) * SAMPLE_RATE))]), start
+
+
 def clipped(samples):
     """A [-1, 1] float32 copy of `samples` (a slice of the read-only audio map)."""
     import numpy as np
@@ -379,9 +395,13 @@ ENGLISH_ENGINES =("moonshine-base", "moonshine-tiny", "whisper")
 LID_SECONDS = 30.0  # speech used to detect the language when none is given
 
 
-def english_engine() -> str:
-    """ASR engine for English: Moonshine base by default (D-016), Whisper as the fallback."""
-    engine = os.environ.get("CLIPMAKER_EN_ENGINE", "moonshine-base").strip().lower()
+def english_engine(selection_only: bool = False) -> str:
+    """ASR engine for English: Moonshine base by default (D-016), Whisper as the fallback.
+    `selection_only`: the words only pick the clips, because the refine pass re-transcribes
+    the chosen clips for their captions; then Moonshine tiny is enough (D-072: the same top
+    clips on long_talk, 8.5 s instead of 13.9 s on 4 cores). `CLIPMAKER_EN_ENGINE` wins."""
+    default = "moonshine-tiny" if selection_only else "moonshine-base"
+    engine = (os.environ.get("CLIPMAKER_EN_ENGINE", "").strip() or default).lower()
     if engine not in ENGLISH_ENGINES:
         raise ValueError(f"CLIPMAKER_EN_ENGINE={engine!r}; choose from {ENGLISH_ENGINES}")
     return engine
@@ -493,10 +513,10 @@ def raise_token_limits(stream) -> None:
             pass
 
 
-def choose_engine(language: str | None, whisper_model: str) -> str:
+def choose_engine(language: str | None, whisper_model: str, selection_only: bool = False) -> str:
     """English and Hebrew get their own fast engines; other languages stay on Whisper."""
     if language == "en":
-        engine = english_engine()
+        engine = english_engine(selection_only)
         return f"whisper-{whisper_model}" if engine == "whisper" else engine
     if language == "he":
         engine = hebrew_engine()
@@ -505,12 +525,12 @@ def choose_engine(language: str | None, whisper_model: str) -> str:
 
 
 def transcribe(path: str | Path, language: str | None = None, model: str | None = None,
-               prescan: bool | None = None) -> Transcript:
+               prescan: bool | None = None, selection_only: bool = False) -> Transcript:
     """`model` forces a Whisper size for every language (as before D-016); otherwise English
     uses `CLIPMAKER_EN_ENGINE` and other languages Whisper `CLIPMAKER_WHISPER_MODEL`.
     Without `language`, the language is identified from the first 30 s of speech.
     `prescan` (None = automatic, see `prescan_wanted`) transcribes only the best ~40 % of a
-    long input's speech (D-045)."""
+    long input's speech (D-045). `selection_only`: see `english_engine`."""
     from clipmaker import transcript_cache
 
     whisper_model = model or os.environ.get("CLIPMAKER_WHISPER_MODEL", "base")
@@ -518,19 +538,20 @@ def transcribe(path: str | Path, language: str | None = None, model: str | None 
     scan = prescan_wanted(len(audio) / SAMPLE_RATE, prescan)
     key = transcript_cache.cache_key(audio, {"language": language, "model": model,
                                              "whisper": whisper_model,
-                                             "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", ""),
+                                             "en_engine": os.environ.get("CLIPMAKER_EN_ENGINE", "")
+                                             or ("moonshine-tiny" if selection_only else ""),
                                              "he_engine": hebrew_engine() + ":" + ASR_VERSION,
                                              **({"prescan": True} if scan else {})})
     hit = transcript_cache.load(key)
     if hit is not None:
         return Transcript.from_dict(hit, cached=True)
-    result = _transcribe_audio(audio, language, model, whisper_model, scan)
+    result = _transcribe_audio(audio, language, model, whisper_model, scan, selection_only)
     transcript_cache.save(key, {k: v for k, v in result.to_dict().items() if k != "text"})
     return result
 
 
 def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str,
-                      scan: bool = False) -> Transcript:
+                      scan: bool = False, selection_only: bool = False) -> Transcript:
     from clipmaker import models
 
     chunks = drop_blips(vad_chunks(audio, models.silero_vad()))
@@ -539,7 +560,7 @@ def _transcribe_audio(audio, language: str | None, model: str | None, whisper_mo
     scan_info = None
     if scan:
         chunks, scan_info = prescan(chunks)
-    engine = f"whisper-{whisper_model}" if model else choose_engine(language, whisper_model)
+    engine = f"whisper-{whisper_model}" if model else choose_engine(language, whisper_model, selection_only)
     # Chunks are decoded by several single-threaded recognizers in parallel (D-021): the
     # models' graphs don't scale well across threads, separate recognizers do.
     workers = asr_workers(len(chunks))

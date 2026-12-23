@@ -27,7 +27,9 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Preview first, part 1: each clip's preview data (camera path, kept ranges, caption words) is emitted before its MP4 is encoded; `preview_ready_s` in the eval (D-068)
 - [x] Preview first, part 2: store the preview on the clip row as it arrives; the project page plays it from the source (crop by CSS transform, kept ranges, live captions) before the MP4 exists (D-069)
 - [x] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background (D-070)
-- [ ] Decode each clip once: scene detection and frame sampling for the camera path read the same frames twice (~2 s each per clip on `long_talk`)
+- [x] Each clip on its own (owner request 2026-12-23): plan → refine → encode per clip in parallel, refine model loaded once and preloaded, best clip at normal priority and the rest at lower `nice`, Moonshine tiny for picking when refine is on, analysis decodes without deblocking (D-072). long_talk: first MP4 38.0 → 21.6 s, all 63.4 → 42.8 s
+- [ ] Decode each clip once: scene detection and frame sampling for the camera path read the same frames twice (~2.7 core-s each per clip on `long_talk` after D-072)
+- [ ] Measure the refine model choice on real speech: small.en vs base.en (2.3x faster, caption WER 0.013 vs 0.038 on espeak), for the owner to choose
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] (Refine and scene detection are off the critical path since D-070.) Re-measure T_first for 10/30/60-min Hebrew and English videos on the server

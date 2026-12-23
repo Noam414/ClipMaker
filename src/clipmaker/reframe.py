@@ -53,7 +53,9 @@ def sample_frames(src: Path, start: float, end: float, src_w: int, src_h: int,
     ffmpeg = require_tool("ffmpeg")
     scale = min(1.0, width / src_w)
     w, h = int(round(src_w * scale / 2) * 2), int(round(src_h * scale / 2) * 2)
-    cmd = [ffmpeg, "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}",
+    from clipmaker.scenes import ANALYSIS_DECODE
+
+    cmd = [ffmpeg, "-v", "error", *ANALYSIS_DECODE, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}",
            "-vf", f"fps={fps},scale={w}:{h}", "-an", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:

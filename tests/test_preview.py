@@ -230,9 +230,9 @@ def test_preview_plays_in_the_browser(tmp_path):
 
 
 @pytest.mark.skipif(not MANIFEST.exists(), reason="run scripts/make_test_videos.py")
-def test_previews_come_before_refine_and_clips_render_while_it_runs(tmp_path, monkeypatch):
-    """D-070: the first preview uses the fast words, refine starts after it, and the MP4 gets
-    the refined words."""
+def test_each_clip_is_refined_alongside_planning_and_encoded_after_both(tmp_path, monkeypatch):
+    """D-072: refine starts with planning (not after every preview), previews keep the fast
+    words, and each MP4 gets its clip's refined words."""
     from clipmaker import refine
     from clipmaker.pipeline import run_pipeline
 
@@ -255,11 +255,18 @@ def test_previews_come_before_refine_and_clips_render_while_it_runs(tmp_path, mo
         log.append("preview")
         previews[clip["id"]] = clip
 
+    mp4s = []
+
+    def on_clip(clip):
+        log.append("mp4")
+        mp4s.append(clip["id"])
+
     result = run_pipeline(FIXTURES / gt["file"], tmp_path, language="en", on_preview=on_preview,
-                          on_clip=lambda c: log.append("mp4"))
-    assert log[:4] == ["preview", "preview", "refine", "mp4"]
+                          on_clip=on_clip)
+    assert log.index("refine") < log.index("preview") < log.index("mp4")
     best = max(result["clips"], key=lambda c: c["score"])["id"]
     assert next(iter(previews)) == best  # the best clip is planned alone, before the others
+    assert mp4s[0] == best  # and its MP4 is the first one
     assert log.count("preview") == log.count("mp4") == len(result["clips"]) == 2
     for clip in result["clips"]:
         assert clip["text"] == "completely different words"
