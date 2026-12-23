@@ -3,6 +3,11 @@
 The nightly agent ticks items as they're completed and may split, reorder or add
 items, with a note in `DECISIONS.md` when the change is significant. Work top-down.
 
+**Priority (owner, 2026-12-23): speed without any loss of quality, on the CPUs we have.** No paid GPU
+(too expensive). Next nights work through `docs/SPEED_PLAN.md` → "Owner decision 2026-12-23", items 1–9
+in order, one or two per night, each measured A/B on the same VM (`scripts/bench_speed.py`) and kept only
+if every quality metric stays the same. These come before every other item below.
+
 **Priority (owner, 2026-12-03): (1) build Design 2 "Confetti" into the web app (M6.5), (2) long videos from links:**
 recorded live streams (Twitch VODs, finished YouTube lives) are often longer than an hour, and the owner wants them
 accepted. Today links are capped at 60 minutes (`fetch.MAX_SECONDS`, D-013) and the server kit caps uploads at 60.
@@ -28,8 +33,17 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Preview first, part 2: store the preview on the clip row as it arrives; the project page plays it from the source (crop by CSS transform, kept ranges, live captions) before the MP4 exists (D-069)
 - [x] Preview first, part 3: refine and scene detection after the previews; MP4 render in the background (D-070)
 - [x] Each clip on its own (owner request 2026-12-23): plan → refine → encode per clip in parallel, refine model loaded once and preloaded, best clip at normal priority and the rest at lower `nice`, Moonshine tiny for picking when refine is on, analysis decodes without deblocking (D-072). long_talk: first MP4 38.0 → 21.6 s, all 63.4 → 42.8 s
-- [ ] Decode each clip once: scene detection and frame sampling for the camera path read the same frames twice (~2.7 core-s each per clip on `long_talk` after D-072)
-- [ ] Measure the refine model choice on real speech: small.en vs base.en (2.3x faster, caption WER 0.013 vs 0.038 on espeak), for the owner to choose
+- [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST; details and quality checks in SPEED_PLAN.md):**
+  - [ ] 1. The MP4 a user clicks Download/Post on goes first
+  - [ ] 2. Decode each clip once for scene detection + face sampling (~2.7 core-s per clip)
+  - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
+  - [ ] 4. libass startup: fontconfig that sees only our fonts
+  - [ ] 5. Refine all clips in one batch (faster-whisper `BatchedInferencePipeline`)
+  - [ ] 6. Faster VAD with identical chunks (fast-silero-vad; TEN VAD only if identical)
+  - [ ] 7. ARM server: onnxruntime/KleidiAI and CTranslate2 backends, measured in the CI ARM job
+  - [ ] 8. Research: Moonshine v2 streaming models (adopt only if faster and as accurate)
+  - [ ] 9. Re-check D-072's Moonshine tiny for picking clips; back to base if selection is worse anywhere
+- [ ] (Owner decision only, lowers quality) refine with base.en: 2.3x faster, caption WER 0.013 → 0.038 on espeak
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] (Refine and scene detection are off the critical path since D-070.) Re-measure T_first for 10/30/60-min Hebrew and English videos on the server

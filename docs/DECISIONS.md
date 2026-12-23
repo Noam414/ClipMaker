@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-073: No paid GPU for now; speed work only through quality-neutral CPU changes (owner, 2026-12-23)
+- Decision: the owner found an Oracle GPU (A10, about $2/hour, ~$1,460/month always on, third-party price lists) far too expensive. Speed work continues on the existing CPUs, and only changes that leave every output unchanged are allowed. The researched list, its order and the quality check for each item are in `docs/SPEED_PLAN.md` ("Owner decision 2026-12-23"); `scripts/bench_speed.py` is the fixed A/B measurement.
+- Alternatives considered: GPU server (cost); cloud ASR (data leaves the server, Hebrew quality unproven); a smaller refine model or 720p (lower quality). All stay owner decisions.
+- Why: owner request.
+- How to reverse: the owner says so (for example, once paid plans pay for a GPU, M9).
+
 ## D-072: Each clip on its own: plan, refine and encode in parallel; the best clip first (2026-12-23)
 - Decision (owner request: "every core works on its own clip; clips ready to download fast"):
   1. **Per-clip flow** (`pipeline.render_clips`): as soon as the clips are chosen, every clip goes plan → refine → encode on its own. Refine no longer waits for every clip to be planned and no longer runs the clips one after another: `refine.ClipRefiner` refines one clip from any thread (merging into the transcript under a lock) and decodes only that clip's audio (`transcribe.load_audio_range`, not the whole input again).

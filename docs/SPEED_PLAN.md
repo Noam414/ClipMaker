@@ -83,3 +83,91 @@ G. **More hardware** only with a written cost estimate (GPU instance per hour vs
 4. Browser-side audio extraction for uploads (B).
 5. Refine and scene detection off the critical path (D, E); re-measure on the server and
    report T_first for 10/30/60-min Hebrew and English videos in the PR.
+
+## Owner decision 2026-12-23: no paid GPU; speed only from changes that keep quality
+
+A GPU server on Oracle costs about $2 per hour (A10, ~$1,460 per month always on), which the owner
+finds far too expensive for now. So the speed work continues **on the CPUs we have**, and only with
+changes that **do not lower the quality of anything** (the clips chosen, captions, crop, image,
+sound). D-072 brought long_talk (11 min, 4 cores) to: first preview 12.8 s, first MP4 21.6 s, all
+5 MP4s 42.8 s. The remaining work is ~170 core-seconds; what is left is to cut that work without
+changing the output.
+
+### Rules for every item below
+
+1. **Measure A/B on the same VM**, in the same run: `python3 scripts/bench_speed.py long_talk --runs 2`
+   on the old code (a `git worktree` of the previous commit) and on the new one. Report medians.
+   VMs differ a lot between nights, so never compare against an older night's numbers.
+2. **Prove quality is unchanged** before keeping a change. Each item names its check. On top of that, the full
+   eval must keep every quality metric at least as good as before: `boundary_accuracy`, `hook_start_rate`,
+   `dead_air_remaining_s`, `face_inside_rate`, scene-cut precision/recall, `valid_output_rate`,
+   `clip_caption_wer` (per fixture, not only the average), `split_faces_inside_rate`, `aspect_*`.
+3. If a change saves < 3 % of `total_seconds` and of `first_clip_seconds`, don't keep it (complexity
+   isn't free). If quality moves at all, revert, and write down what you measured in DECISIONS.md.
+4. One or two items per night, top-down. Each item gets its line in ROADMAP.md (M10) and its
+   numbers in the nightly log.
+
+### Items, in order (research 2026-12-23; sources at the end)
+
+1. **The MP4 a user asks for goes first.** Keep encoding all clips in the background, but when a user
+   clicks Download/Post on a clip whose MP4 isn't ready, it moves to the front of the queue and gets the
+   normal-priority "lead" worker (`pipeline.Workers`, D-072). This needs a small cross-process
+   signal (the web app and the job worker share the database: e.g. a `wanted_at` on the clip row that the
+   running job polls between tasks). The page shows "Making your download… ~5 s". Quality check: the MP4
+   is byte-for-byte the same as without the click (same command).
+2. **Decode each clip once** for analysis: scene detection (`scenes.detect_scene_cuts_in`, 320 px) and
+   the face sampling for the camera path (`reframe.sample_frames`) each decode the same 1080p
+   range. Use one ffmpeg run with `split` (one branch `scale=320:-2,scdet` → stderr, one branch
+   `fps=…,scale=…` → rawvideo on stdout), over the padded range. Saves ~2.7 core-seconds per clip.
+   Quality check: identical scene cuts and identical crop track (`crop_track`) on every fixture.
+3. **Cap x264 threads when several clips encode at once.** Reports from ffmpeg users: x264 `ultrafast`
+   scales poorly past 2–4 threads per encode, and several encodes with capped threads beat one wide one.
+   Today each parallel encode uses x264's default (1.5 × cores) → oversubscription. Benchmark 4 parallel
+   encodes with `-threads 1`, `2` and default (total time of the 5 long_talk clips), and the lead
+   (best) clip alone at default. Quality check: same CRF and preset, so same quality per frame;
+   confirm valid output and file size within ±2 %.
+4. **libass startup:** libass may scan every system font. Check how long a render with captions
+   takes to start (`-t 0.1` render) with and without a fontconfig that only sees our fonts dir
+   (`FONTCONFIG_FILE` pointing to a minimal config). Quality check: identical caption frames (compare
+   two PNGs from the same timestamp pixel-for-pixel).
+5. **Refine all clips in one batch:** faster-whisper's `BatchedInferencePipeline` (the README reports
+   small int8 on CPU 1m42s → 51s with `batch_size=8`) could decode the 5 clips' 30-s windows as one
+   batch instead of 2 at a time. Check that word timestamps work in the batched path with
+   `clip_timestamps`/concatenated clip audio, and RAM (README: 1.5 → 3.6 GB at batch 8; the server
+   has 24 GB, the VM 8). Quality check: refined words identical (or `refined_clip_caption_wer` unchanged
+   and word times within 0.05 s) on long_talk and the FLEURS-style English fixtures.
+6. **Faster VAD with the same output:** `fast-silero-vad` (PyPI, claims ~3x Silero's throughput with
+   the same speech probabilities); TEN VAD (in sherpa-onnx, vendor claims ~1.5x less CPU but its
+   accuracy on noise is disputed → only if chunks are identical). VAD is ~3 s of the 8.5 s
+   transcription on long_talk. Quality check: identical speech chunks (±30 ms) on every fixture.
+   Check the license (MIT/Apache) and that it installs from PyPI/GitHub only.
+7. **ARM (the live server is Ampere A1 = Neoverse N1):** in the CI ARM job, print the onnxruntime
+   version bundled with sherpa-onnx and benchmark ASR with 1/2/4 recognizer threads. ONNX Runtime ≥ 1.22
+   uses Arm's KleidiAI kernels (Arm reports up to ~1.9–2.6x on other Arm cores; N1 is not listed,
+   so measure). CTranslate2's ARM wheels have Ruy and OpenBLAS backends: compare
+   `CT2_USE_EXPERIMENTAL_PACKED_GEMM`/backend options for the refine model on the ARM runner.
+   Quality check: identical transcripts.
+8. **(Research only) Moonshine v2 streaming models** (arXiv 2602.12241, Feb 2026: Tiny/Small/Medium
+   streaming, published WER 12.0 / 7.84 / 6.65 % on the Open ASR leaderboard): if sherpa-onnx ships
+   them as GitHub release assets (Hugging Face is blocked here), measure speed and WER against
+   Moonshine base on our fixtures. Only adopt one that is both faster and at least as accurate.
+9. **Re-check D-072's Moonshine tiny for picking clips** under the new rule: the eval showed the same
+   top-3 clips and a better hook-start rate, but 1 of 5 long_talk clips differs and the in-page
+   preview captions use the tiny words until the MP4 is ready. Compare tiny and base on every English
+   fixture: if any selection metric is worse, or the chosen clips are worse against the fixtures'
+   `hook` ground truth, go back to base (`english_engine`) and write why.
+
+Not allowed under this decision (they lower quality): a smaller refine model (`base.en`), 720p
+output, a faster x264 preset than today's with a higher CRF, picking clips from a partial
+transcript, sending audio to a cloud ASR. They stay owner decisions.
+
+Sources (2026-12-23): faster-whisper README (batched CPU numbers) https://pypi.org/project/faster-whisper ;
+CTranslate2 (ARM backends) https://github.com/OpenNMT/CTranslate2 ; ONNX Runtime + KleidiAI
+https://onnxruntime.ai/docs/performance/kleidiai/ and
+https://developer.arm.com/community/arm-community-blogs/b/servers-and-cloud-computing-blog/posts/accelerate-llm-inference-with-onnx-runtime-on-arm-neoverse-powered-microsoft-cobalt-100 ;
+x264 thread scaling https://ffmpeg.org/pipermail/ffmpeg-user/2015-December/029378.html and
+https://lists.ffmpeg.org/pipermail/ffmpeg-user/2011-March/000081.html ; libass font loading
+https://forum.videohelp.com/showthread.php?p=2272919 ; fast-silero-vad https://pypi.org/project/fast-silero-vad/ ;
+TEN VAD https://github.com/TEN-framework/ten-vad ; Moonshine v2 https://arxiv.org/abs/2602.12241 and
+https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/ ; Oracle GPU prices (third-party)
+https://gpufinder.dev/providers/oci

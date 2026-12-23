@@ -107,6 +107,7 @@ The browser end-to-end test (`tests/test_e2e_web.py`) is skipped unless Playwrig
 `pip install -e ".[dev,e2e]"` and `python -m playwright install chromium`.
 
 The eval writes `eval/results/latest.json` and appends to `eval/results/history.jsonl`.
+`python scripts/bench_speed.py long_talk --runs 2` times one fixture end to end (transcript cache off), for A/B speed comparisons on the same machine.
 
 ## Credits
 
