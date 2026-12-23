@@ -155,7 +155,7 @@ Start after the remaining M2–M4 items and the M6 brand kit. Split across night
 ## Found on the live server (2026-12-20)
 - [x] Render failed on a real 1440p video with ffmpeg 7+ (`Parsed_crop_0`, -22): camera-path and zoom expressions are now a balanced sum (`media.expr_sum`); render errors show ffmpeg's first lines
 - [x] One failed clip fails the whole job and hides the clips that did render: keep the good clips, mark the job "done with N failed", show the error on the failed clip only (D-071)
-- [ ] CI/VM test with ffmpeg 7+ (e.g. the imageio-ffmpeg static binary from PyPI) so version-only bugs are caught before the server
+- [x] CI/VM test with ffmpeg 7+ (e.g. the imageio-ffmpeg static binary from PyPI) so version-only bugs are caught before the server (CI job `ffmpeg-new`, ffmpeg 9.0.2 from imageio-ffmpeg 0.8.2: render tests green in the VM)
 
 ## Owner requests 2026-12-20: YouTube without help, follow the speaker, accurate captions by default, much faster
 - [x] YouTube from datacenter IPs without cookies: switch to the tv/web_embedded clients on a bot check; matching yt-dlp-ejs solver (D-062)

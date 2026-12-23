@@ -45,6 +45,33 @@ jobs:
       - name: Speed summary
         run: python3 -c "import json,platform;d=json.load(open('eval/results/latest.json'));a=d['summary'];print(platform.machine(),'60min_s',a.get('extrapolated_60min_s'),a.get('speed_stages_s'))"
 
+  # The live server's ffmpeg is newer than Ubuntu 24.04's 6.1, and a render bug once showed up
+  # only there (ffmpeg 7+, Parsed_crop_0). The render-heavy tests also run with the static
+  # ffmpeg build from the imageio-ffmpeg wheel (ffmpeg 9.x in imageio-ffmpeg 0.8); ffprobe stays apt's.
+  ffmpeg-new:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng
+      - name: Install ClipMaker
+        run: pip install -e ".[dev]" "imageio-ffmpeg>=0.6"
+      - name: Generate fixtures (with apt's ffmpeg, so they match the main job)
+        run: python3 scripts/make_test_videos.py --no-long
+      - name: Put the newer static ffmpeg first on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffbin"
+          ln -s "$(python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/ffbin/ffmpeg"
+          echo "$RUNNER_TEMP/ffbin" >> "$GITHUB_PATH"
+      - name: Render tests with the newer ffmpeg
+        run: |
+          ffmpeg -version | head -1
+          python3 -m pytest -q tests/test_render.py tests/test_brand.py tests/test_split.py tests/test_reframe.py tests/test_preview.py tests/test_clip_failures.py
+
   docker:
     strategy:
       fail-fast: false
