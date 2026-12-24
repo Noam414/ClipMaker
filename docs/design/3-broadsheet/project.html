@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project · ClipMaker · Design 3 · Broadsheet</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="mast">
+  <div class="mast-row"><a href="index.html">← All videos</a><span>Thursday edition</span><a href="#">Download all (zip)</a></div>
+  <a class="name" href="index.html">ClipMaker</a>
+  <div class="rule"></div>
+</header>
+
+<main class="project">
+  <div class="p-head">
+    <div>
+      <span class="kicker">Clips from</span>
+      <h1 data-p="name"></h1>
+      <p><span data-p="count"></span> clips, best first. 9:16, following the speaker. This video and its clips are deleted 24 hours after upload (in about 21 h).</p>
+    </div>
+    <a class="btn" href="#">Download all</a>
+  </div>
+
+  <article class="lead-clip">
+    <div class="poster" data-c1-poster><span class="play">▶ Play</span></div>
+    <div>
+      <span class="rank">1</span>
+      <span class="kicker">The best moment</span>
+      <h2 dir="auto" data-c1="title"></h2>
+      <blockquote dir="auto" data-c1="text"></blockquote>
+      <div class="facts">
+        <div><b data-c1="score"></b><span>Score</span></div>
+        <div><b data-c1="dur"></b><span>Length</span></div>
+        <div><b data-c1="at"></b><span>Starts at</span></div>
+      </div>
+      <a class="btn" href="#">Download</a>
+      <details class="edit" open><summary>Edit the captions or trim</summary>
+        <label>Title<input dir="auto" data-p-value="title"></label>
+        <div class="pair"><label>Start (s)<input data-p-value="start"></label><label>End (s)<input data-p-value="end"></label></div>
+        <button class="btn line" type="button">Re-render clip</button>
+      </details>
+    </div>
+  </article>
+
+  <section class="rest">
+    <h3>Also in this video</h3>
+    <div id="cards" data-from="1"></div>
+  </section>
+</main>
+<footer class="foot">ClipMaker. Colour emoji: Twemoji graphics, CC-BY 4.0. Design 3 “Broadsheet” mockup.</footer>
+
+<template id="card">
+  <article class="entry">
+    <span class="n" data-f="n"></span>
+    <div class="poster" data-poster><span class="play">▶</span></div>
+    <div>
+      <h4 dir="auto" data-f="title"></h4>
+      <p><span data-f="dur"></span> · from <span data-f="at"></span> · <a href="#">Download</a> · <a href="#">Edit</a></p>
+    </div>
+    <div class="sc"><span data-f="score"></span><small>score</small></div>
+  </article>
+</template>
+<script src="../assets/data.js"></script>
+<script src="../assets/render.js"></script>
+</body>
+</html>

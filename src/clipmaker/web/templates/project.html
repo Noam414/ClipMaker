@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff6ea">
+  <title>{{ project.name }} · ClipMaker</title>
+  <link rel="stylesheet" href="/static/confetti.css">
+</head>
+<body>
+{% set opts = (job.options or {}) if job else {} %}
+{% set n = clips|length %}
+{% set made = clips|selectattr("file")|list|length %}
+{% set nfail = clips|selectattr("data.error")|list|length %}
+<header class="top">
+  <a class="mark" href="/"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+  <nav><a href="/#recent-videos">My videos</a><a class="chip" href="/#brand-kit">Brand kit</a>{% if request.state.user %}<a href="/account">Account</a><form class="signout" method="post" action="/logout"><button type="submit" title="Signed in as {{ request.state.user }}">Sign out ({{ request.state.user }})</button></form>{% endif %}</nav>
+</header>
+
+<main class="project">
+  <a class="back" href="/">← back to my videos</a>
+  <section class="phead">
+    <div>
+      {% if job and job.status == "done" %}
+      <h1>{% if clips %}🎉 {{ n - nfail }} clip{{ "" if n - nfail == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
+      <p>{% if clips %}Sorted best first. {{ {"9:16": "Tall 9:16", "1:1": "Square 1:1", "16:9": "Wide 16:9"}.get(opts.get("aspect", "9:16"), opts.get("aspect")) }},
+         {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
+        {% if nfail %}<span class="err" id="failed">⚠️ {{ nfail }} clip{{ "" if nfail == 1 else "s" }} couldn't be made. The others are fine; the reason is on {{ "its" if nfail == 1 else "each" }} card.</span>{% endif %}
+        {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
+        {% if keep_hours %}<span class="clock" id="expiry">⏰ deleted {{ keep_hours|int }} h after upload{% if delete_in %} (in about {{ delete_in }}){% endif %}. Download the clips you want to keep.</span>{% endif %}</p>
+      {% elif job and job.status == "failed" %}
+      <h1 dir="auto">{{ project.name }}</h1>
+      <p class="err">Processing failed: {{ (job.error or "").splitlines()[0] }}</p>
+      {% else %}
+      <h1 dir="auto">{{ project.name }}</h1>
+      <p id="wait">{% if n > made %}{{ n }} clip{{ "" if n == 1 else "s" }} to watch, {{ made }} ready to download{% elif clips %}{{ n }} clip{{ "" if n == 1 else "s" }} ready, more coming{% else %}Still working{% endif %} (<span id="stage">{{ job.stage if job else "waiting" }}, {{ ((job.progress if job else 0) * 100)|round|int }}%</span>). This page refreshes by itself.</p>
+      {% endif %}
+    </div>
+    {% if job and job.status == "done" and clips %}<a class="btn" href="/projects/{{ project.id }}/clips.zip">Download all (zip)</a>{% endif %}
+  </section>
+  {% if job and job.status not in ("done", "failed") %}
+  <script>
+    // Reload when a clip was added or finished, but never while one is playing.
+    (function tick() {
+      setTimeout(async () => {
+        try {
+          const p = await (await fetch("/api/projects/{{ project.id }}")).json();
+          const job = p.jobs.find(j => j.id === {{ job.id }});
+          const files = p.clips.filter(c => c.file).length;
+          document.getElementById("stage").textContent = `${job.stage}, ${Math.round(job.progress * 100)}%`;
+          const changed = p.clips.length !== {{ n }} || files !== {{ made }} || job.status === "done" || job.status === "failed";
+          const playing = [...document.querySelectorAll("video")].some(v => !v.paused && !v.ended);
+          if (changed && !playing) return location.reload();
+        } catch (e) { /* a network hiccup: try again */ }
+        tick();
+      }, 2000);
+    })();
+  </script>
+  {% endif %}
+  {% if job and job.status == "done" and not clips %}<p class="empty">No clips were found in this video. 🤷 Try a longer one, or one with more talking.</p>{% endif %}
+
+  <div class="gallery">
+    {% for c in clips %}
+    <article class="card clip" id="{{ c.key }}">
+      <div class="badge" aria-label="Score {{ '%.0f'|format(c.score * 100) }} out of 100"><span>{{ "%.0f"|format(c.score * 100) }}<small>score</small></span></div>
+      {% if c.file %}<video controls preload="metadata" playsinline{% if c.data.get("width") and c.data.get("height") %} style="aspect-ratio: {{ c.data["width"] }} / {{ c.data["height"] }}"{% endif %} src="/media/{{ project.id }}/{{ c.file }}"></video>
+      {% elif c.data.get("error") %}<div class="clip-failed" role="alert"><p>⚠️ This clip couldn't be made.</p><p class="why" dir="auto">{{ c.data["error"] }}</p></div>
+      {% elif c.data.get("preview") %}{% set pv = c.data["preview"] %}
+      <div class="preview" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
+        <video preload="metadata" playsinline src="/media/{{ project.id }}/preview/{{ c.id }}"></video>
+        <div class="pv-title" dir="auto" hidden>{{ c.title }}</div>
+        <div class="pv-line" dir="auto"></div>
+        <div class="pv-bar"></div>
+        <button class="pv-play" type="button" aria-label="Play preview"></button>
+        <script type="application/json">{{ pv|tojson }}</script>
+      </div>{% endif %}
+      <h3 class="title" dir="auto">{{ c.title or ("Clip " ~ loop.index) }}</h3>
+      <p class="sub">{{ "%.0f"|format(c.data.get("output_duration", c.end - c.start)) }} s · from {{ "%d:%02d"|format((c.start // 60)|int, (c.start % 60)|int) }} in the video</p>
+      <div class="tags">{% for k, v in (c.data.get("score_parts") or {}).items() %}<span>{{ k }} {{ "%.0f"|format(v * 100) }}</span>{% endfor %}</div>
+      {% if c.file %}<div class="row-btns"><a class="btn" href="/media/{{ project.id }}/{{ c.file }}?download=1">⬇ Download</a></div>{% elif c.data.get("preview") %}<p class="pv-note">⚡ Preview. {% if c.data.get("layout") == "split" %}The finished clip has a split screen. {% endif %}The download is being made…</p>{% endif %}
+      <details><summary>Transcript</summary><p dir="auto">{{ c.text }}</p></details>
+      {% if job and job.status == "done" and c.file %}
+      <details class="editbox"{% if c.id in editing %} open{% endif %}><summary>✏️ Edit captions / trim</summary>
+        <form class="edit" data-clip="{{ c.id }}" data-job="{{ editing.get(c.id, '') }}">
+          <label>Caption text<textarea name="text" dir="auto">{{ c.text }}</textarea></label>
+          <label>Title on the first 3 seconds<input name="title" dir="auto" maxlength="120" value="{{ c.title }}"></label>
+          <div class="pair">
+            <label>Start (s)<input name="start" type="number" step="0.1" min="0" value="{{ "%.1f"|format(c.start) }}"></label>
+            <label>End (s)<input name="end" type="number" step="0.1" min="0" value="{{ "%.1f"|format(c.end) }}"></label>
+          </div>
+          <button class="btn blue" type="submit">Re-render clip</button>
+          <div class="status" role="status"></div>
+        </form>
+      </details>
+      {% endif %}
+      {% if youtube and job and job.status == "done" and c.file %}
+      {% set mine = posts.get(c.id, [])|selectattr("platform", "equalto", "youtube")|list %}
+      {% set live = mine|selectattr("status", "in", ["queued", "uploading"])|first %}
+      <details class="editbox postbox"{% if live %} open{% endif %}><summary>▶ Post to YouTube</summary>
+        <form class="post" data-clip="{{ c.id }}" data-platform="youtube" data-label="YouTube" data-post="{{ live.id if live else '' }}">
+          <p class="hint">To <b dir="auto">{{ youtube.account }}</b> as a Short.</p>
+          <label>Title<input name="title" dir="auto" maxlength="100" value="{{ c.title }}"></label>
+          <label>Description<textarea name="description" dir="auto" maxlength="4900">{{ c.text }}</textarea></label>
+          <label>Who can watch<select name="privacy">
+            <option value="private" selected>Only me (private)</option>
+            <option value="unlisted">Anyone with the link (unlisted)</option>
+            <option value="public">Everyone (public)</option>
+          </select></label>
+          <button class="btn blue" type="submit">Post to YouTube</button>
+          <div class="status" role="status"></div>
+        </form>
+        {% for p in mine if p.status == "done" %}<p class="posted">✅ Posted ({{ p.privacy }}): <a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url }}</a></p>{% endfor %}
+      </details>
+      {% endif %}
+      {% if tiktok and job and job.status == "done" and c.file %}
+      {% set mine = posts.get(c.id, [])|selectattr("platform", "equalto", "tiktok")|list %}
+      {% set live = mine|selectattr("status", "in", ["queued", "uploading"])|first %}
+      <details class="editbox postbox tiktokbox"{% if live %} open{% endif %}><summary>♪ Post to TikTok</summary>
+        <form class="post" data-clip="{{ c.id }}" data-platform="tiktok" data-label="TikTok" data-seconds="{{ '%.0f'|format(c.end - c.start) }}" data-post="{{ live.id if live else '' }}">
+          <p class="hint creator">To <b dir="auto">{{ tiktok.account }}</b> on TikTok.</p>
+          <label>Caption<textarea name="title" dir="auto" maxlength="2200">{{ c.title }}</textarea></label>
+          <label>Who can watch<select name="privacy" required>
+            <option value="" selected disabled>Loading TikTok's options…</option>
+          </select></label>
+          <label class="tick"><input type="checkbox" name="allow_comments" checked> Allow comments</label>
+          <p class="hint">By posting, you agree to TikTok's <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>. TikTok may take a few minutes to process the video.</p>
+          <button class="btn blue" type="submit" disabled>Post to TikTok</button>
+          <div class="status" role="status"></div>
+        </form>
+        {% for p in mine if p.status == "done" %}<p class="posted">✅ Posted to TikTok ({{ p.privacy }}). Open the TikTok app to see it.</p>{% endfor %}
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</main>
+{% if n > made %}<script src="/static/preview.js"></script>{% endif %}
+<footer class="foot">ClipMaker · Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0 · Hebrew speech recognition: Zipformer2 by Yakov Kolani / ivrit.ai, CC-BY 4.0 · Font: Rubik, SIL OFL 1.1</footer>
+<script>
+  // Edit a clip (M5): queue a re-render, then poll its job and reload when it's done.
+  function watch(form, jobId) {
+    const btn = form.querySelector("button"), status = form.querySelector(".status");
+    btn.disabled = true;
+    status.className = "status";
+    status.textContent = "Re-rendering…";
+    (async function poll() {
+      const r = await fetch(`/api/jobs/${jobId}`);
+      const j = r.ok ? await r.json() : {status: "failed", error: "lost track of the job"};
+      if (j.status === "done") return location.reload();
+      if (j.status === "failed") {
+        btn.disabled = false;
+        status.className = "status err";
+        status.textContent = "Re-render failed: " + (j.error || "").split("\n")[0];
+        return;
+      }
+      status.textContent = j.status === "queued" ? "Waiting in line…" : "Re-rendering…";
+      setTimeout(poll, 2000);
+    })();
+  }
+  document.querySelectorAll("form.edit").forEach(form => {
+    if (form.dataset.job) watch(form, form.dataset.job);
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const f = new FormData(form), status = form.querySelector(".status");
+      const body = {text: f.get("text"), title: f.get("title"),
+                    start: parseFloat(f.get("start")), end: parseFloat(f.get("end"))};
+      const r = await fetch(`/api/clips/${form.dataset.clip}/edit`, {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        status.className = "status err";
+        status.textContent = j.detail || `Error ${r.status}`;
+        return;
+      }
+      watch(form, j.job_id);
+    });
+  });
+  // TikTok (D-061): ask TikTok what this creator may post before showing the choices; the user
+  // must pick who can watch (TikTok's rules: no default).
+  let creator = null;
+  async function loadCreator(form) {
+    const sel = form.querySelector("select[name=privacy]"), status = form.querySelector(".status");
+    const btn = form.querySelector("button");
+    try {
+      creator = creator || (async () => {
+        const r = await fetch("/api/connections/tiktok/creator");
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || `Error ${r.status}`);
+        return j;
+      })();
+      const info = await creator;
+      form.querySelector(".creator b").textContent = info.nickname || form.querySelector(".creator b").textContent;
+      sel.innerHTML = '<option value="" selected disabled>Choose…</option>' +
+        info.privacy.map(o => `<option value="${o.value}">${o.label}</option>`).join("");
+      if (info.comment_disabled) {
+        const box = form.querySelector("input[name=allow_comments]");
+        box.checked = false; box.disabled = true;
+        box.parentElement.title = "Comments are turned off in your TikTok settings";
+      }
+      if (info.max_duration_s && Number(form.dataset.seconds) > info.max_duration_s) {
+        status.className = "status err";
+        status.textContent = `This clip is longer than TikTok allows for your account (${info.max_duration_s} s).`;
+        return;
+      }
+      if (!form.dataset.post) btn.disabled = false;
+    } catch (e) {
+      creator = null;
+      status.className = "status err";
+      status.textContent = e.message;
+    }
+  }
+  document.querySelectorAll("details.tiktokbox").forEach(d => {
+    const form = d.querySelector("form.post");
+    if (d.open) { form.dataset.loaded = "1"; loadCreator(form); }
+    d.addEventListener("toggle", () => { if (d.open && !form.dataset.loaded) { form.dataset.loaded = "1"; loadCreator(form); } });
+  });
+  // Post a clip (M8, D-058): start the upload, then poll the post until it's done.
+  function watchPost(form, postId) {
+    const btn = form.querySelector("button"), status = form.querySelector(".status");
+    btn.disabled = true;
+    status.className = "status";
+    (async function poll() {
+      const r = await fetch(`/api/posts/${postId}`);
+      const p = r.ok ? await r.json() : {status: "failed", error: "lost track of the upload"};
+      if (p.status === "done") return location.reload();
+      if (p.status === "failed") {
+        btn.disabled = false;
+        status.className = "status err";
+        status.textContent = "Posting failed: " + (p.error || "");
+        return;
+      }
+      status.textContent = `Uploading to ${form.dataset.label}… ${Math.round(p.progress * 100)} %`;
+      setTimeout(poll, 2000);
+    })();
+  }
+  document.querySelectorAll("form.post").forEach(form => {
+    if (form.dataset.post) watchPost(form, form.dataset.post);
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      const f = new FormData(form), status = form.querySelector(".status");
+      const body = {title: f.get("title"), description: f.get("description") || "", privacy: f.get("privacy")};
+      if (form.dataset.platform === "tiktok") body.allow_comments = f.get("allow_comments") === "on";
+      const r = await fetch(`/api/clips/${form.dataset.clip}/post/${form.dataset.platform}`, {method: "POST",
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        status.className = "status err";
+        status.textContent = j.detail || `Error ${r.status}`;
+        return;
+      }
+      watchPost(form, j.post_id);
+    });
+  });
+</script>
+</body>
+</html>

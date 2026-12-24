@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project · ClipMaker · Design 2 · Confetti</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="index.html"><span class="blob" aria-hidden="true">✂</span>clipmaker</a>
+  <nav><a href="index.html#recent">My videos</a><a class="chip" href="index.html#look">Brand kit</a></nav>
+</header>
+
+<main class="project">
+  <a class="back" href="index.html">← back to my videos</a>
+  <section class="phead">
+    <div>
+      <h1>🎉 <span data-p="count"></span> clips from <span data-p="name"></span></h1>
+      <p>Best ones first. Tall 9:16, following the speaker. <span class="clock">⏰ gone in ~21 h</span></p>
+    </div>
+    <a class="btn" href="#">Download them all</a>
+  </section>
+
+  <div class="gallery" id="cards"></div>
+
+  <section class="card edit-card" aria-label="Edit clip">
+    <h2>✏️ Fix a caption or trim clip 1</h2>
+    <label>Caption text<textarea dir="auto" data-p-value="text"></textarea></label>
+    <div style="display:grid;gap:16px;align-content:start">
+      <label>Title on the first 3 seconds<input dir="auto" data-p-value="title"></label>
+      <div class="pair"><label>Start (s)<input data-p-value="start"></label><label>End (s)<input data-p-value="end"></label></div>
+    </div>
+    <div class="wide"><button class="btn blue" type="button">Re-make this clip</button><span style="color:var(--muted)">Takes about 10 seconds.</span></div>
+  </section>
+</main>
+<footer class="foot">Made with ClipMaker · Colour emoji: Twemoji graphics, CC-BY 4.0 · Design 2 “Confetti” mockup</footer>
+
+<template id="card">
+  <article class="clip">
+    <div class="badge" data-score><span><span data-f="score"></span><small>score</small></span></div>
+    <div class="poster" data-poster><div class="play" aria-hidden="true"></div><span class="dur" data-f="dur"></span></div>
+    <h3 dir="auto" data-f="title"></h3>
+    <p class="sub">from <span data-f="at"></span> in the video</p>
+    <div class="tags" data-parts><span><span data-f="name"></span> <span data-f="value"></span></span></div>
+    <div class="row-btns"><a class="btn" href="#">⬇ Save</a><a class="btn white" href="#">✏️ Edit</a></div>
+  </article>
+</template>
+<script src="../assets/data.js"></script>
+<script src="../assets/render.js"></script>
+</body>
+</html>
