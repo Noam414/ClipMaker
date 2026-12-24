@@ -117,6 +117,9 @@ def test_platform_link_audio_first_then_sections(tmp_path, monkeypatch):
 
     fetched, calls, stages = [], [], []
 
+    info = platforms.LinkInfo(tmp_path / "info.json", {"language": None})  # no captions: the audio path
+    monkeypatch.setattr(platforms, "extract", lambda url, dest_dir, config=None: info)
+
     def fake_audio(url, dest_dir, config=None, **kw):
         dest_dir.mkdir(parents=True, exist_ok=True)
         (dest_dir / "audio.m4a").write_bytes(b"x")
@@ -126,7 +129,7 @@ def test_platform_link_audio_first_then_sections(tmp_path, monkeypatch):
     monkeypatch.setattr(platforms, "fetch_audio", fake_audio)
     monkeypatch.setattr(clipmaker.media, "probe", lambda p: type("I", (), {"duration": 120.0})())
     monkeypatch.setattr(platforms, "fetch_section",
-                        lambda url, a, b, dest, config=None: calls.append((url, a, b)) or dest)
+                        lambda url, a, b, dest, config=None, info=None: calls.append((url, a, b)) or dest)
 
     def runner(src, out, progress=None, on_clip=None, video_source=None, **opts):
         assert "rights_confirmed" not in opts and "source_url" not in opts

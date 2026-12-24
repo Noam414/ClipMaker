@@ -180,19 +180,18 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
 
     drop_clips()  # rows of an earlier run of this job that a restart cut short
 
+    link = None
     try:
         url = options.pop("source_url", None)
         options.pop("rights_confirmed", None)  # recorded on the job; not a pipeline option
         from clipmaker.hls import is_hls
         from clipmaker.platforms import platform_of
 
-        if url and platform_of(url):  # YouTube/Twitch: audio first, then only the clips' video
-            from clipmaker.media import probe
-            from clipmaker.platforms import fetch_audio, section_source
+        if url and platform_of(url):  # YouTube/Twitch: only the clips' video (D-020, D-076)
+            from clipmaker.links import Link
 
-            _set_progress(engine, job_id, "download audio", 0.0)
-            source = fetch_audio(url, pdir / "download")
-            options["video_source"] = section_source(url, pdir / "sections", probe(source).duration)
+            _set_progress(engine, job_id, "read link", 0.0)
+            link = Link(url, pdir / "download", pdir / "sections", options.get("language"))
         elif url and is_hls(url):  # HLS: audio first, then only the clips' segments (D-024)
             from clipmaker import hls
 
@@ -207,8 +206,26 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
             download(url, source, progress=lambda f: _set_progress(engine, job_id, "download", f))
         else:
             check_upload_length(source)
-        result = runner(source, out_dir, progress=lambda st, f: _set_progress(engine, job_id, st, f),
-                        on_clip=store_clip, on_preview=store_clip, **options)
+
+        def run(args: dict) -> dict:
+            return runner(args.pop("input_path"), out_dir,
+                          progress=lambda st, f: _set_progress(engine, job_id, st, f),
+                          on_clip=store_clip, on_preview=store_clip, **options, **args)
+
+        def can_retry() -> bool:  # nothing finished yet: forget the previews and start over
+            with Session() as s:
+                if s.query(Clip).filter(Clip.job_id == job_id, Clip.file.is_not(None)).count():
+                    return False
+            drop_clips()
+            stored.clear()
+            return True
+
+        if link:
+            from clipmaker.links import run_link
+
+            result = run_link(link, run, lambda st: _set_progress(engine, job_id, st, 0.0), can_retry)
+        else:
+            result = run({"input_path": source})
     except Exception as exc:  # the job fails, the worker keeps going
         drop_clips(Clip.file.is_(None))  # previews whose MP4 will never come
         return _fail(engine, job_id, exc)

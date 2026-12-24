@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from clipmaker.fetch import MAX_BYTES, FetchError, limit_seconds, limit_text
@@ -88,8 +90,6 @@ _VIDEO_PATHS = {
 
 def platform_link_ok(url: str) -> bool:
     """True for a link to one video/VOD/clip (not a channel, playlist or search page)."""
-    import re
-
     parts = urllib.parse.urlsplit(str(url))
     host, path = (parts.hostname or "").lower(), parts.path.rstrip("/") or "/"
     name = platform_of(url)
@@ -229,9 +229,93 @@ def friendly_error(stderr: str) -> str:
     return "Couldn't download this link. Upload the video file instead."
 
 
+@dataclass
+class LinkInfo:
+    """One yt-dlp extraction of a link, reused for its captions, audio and every section (L1)."""
+    path: Path  # yt-dlp's info JSON; signed URLs, so it is only kept while the job runs
+    data: dict
+    clients: str | None = None  # the fallback YouTube clients, when the default ones were blocked
+
+
+def _target(url: str, info: LinkInfo | None) -> list[str]:
+    """The end of a yt-dlp command: the link, or its saved extraction. When a saved URL no
+    longer works (expired), yt-dlp extracts the link again by itself."""
+    if info is None:
+        return ["--", url]
+    clients = ["--extractor-args", f"youtube:player_client={info.clients}"] if info.clients else []
+    return [*clients, "--load-info-json", str(info.path), "--"]
+
+
+@contextmanager
+def _cookies(config: YtdlpConfig, copy: Path):
+    """A private copy of the configured cookies file (yt-dlp rewrites it), or None."""
+    if not config.cookies_file:
+        yield None
+        return
+    if not config.cookies_file.is_file():
+        raise FetchError("The configured cookies file is missing (CLIPMAKER_YTDLP_COOKIES).")
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(config.cookies_file, copy)
+    try:
+        yield copy
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+def extract(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
+            max_seconds: float | None = None) -> LinkInfo:
+    """Extract a platform link once, without downloading media. Raises FetchError for links
+    that can't be imported (blocked, private, live, too long), like `fetch_audio`."""
+    import json
+
+    max_seconds = limit_seconds(max_seconds)
+    config = config or YtdlpConfig.from_env()
+    dest_dir = Path(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with _cookies(config, dest_dir / ".extract.cookies.txt") as cookies:
+        proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies), "--skip-download",
+                           "-f", SECTION_FORMAT, "-J", "--", url], config, "Reading the link")
+    try:
+        data = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        log.warning("yt-dlp extraction failed (exit %s): %s", proc.returncode, stderr_digest(proc.stderr))
+        raise FetchError(friendly_error(proc.stderr))
+    if data.get("live_status") == "is_live" or data.get("is_live"):
+        raise FetchError(LIVE_NOW_MESSAGE)
+    if data.get("live_status") == "is_upcoming":
+        raise FetchError(LIVE_UPCOMING_MESSAGE)
+    if (data.get("duration") or 0) > max_seconds:
+        raise FetchError(f"The video is too long (limit {limit_text(max_seconds)}).")
+    path = dest_dir / ".link.info.json"
+    path.touch(mode=0o600)
+    path.write_text(proc.stdout, encoding="utf-8")
+    used = next((a.split("player_client=", 1)[1] for a in proc.args if "youtube:player_client=" in a), None)
+    return LinkInfo(path, data, used)
+
+
+def fetch_subtitles(info: LinkInfo, kind: str, key: str, dest_dir: Path,
+                    config: YtdlpConfig | None = None) -> Path:
+    """One caption track (`ytcaptions.pick_track`) of an extracted link as a json3 file."""
+    config = replace(config or YtdlpConfig.from_env(), retries=0)  # the audio path is the retry
+    dest_dir = Path(dest_dir)
+    with _cookies(config, dest_dir / ".captions.cookies.txt") as cookies:
+        proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies), "--skip-download",
+                           "--write-subs" if kind == "uploaded" else "--write-auto-subs",
+                           "--sub-langs", re.escape(key), "--sub-format", "json3", "--no-progress",
+                           "-o", str(dest_dir / "captions"), *_target("", info)], config, "Reading the captions")
+    out = dest_dir / f"captions.{key}.json3"
+    if proc.returncode != 0 or not out.is_file():
+        raise FetchError(f"no captions file: {stderr_digest(proc.stderr, 400)}")
+    return out
+
+
 def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
-                max_bytes: int = MAX_BYTES, max_seconds: float | None = None) -> Path:
+                max_bytes: int = MAX_BYTES, max_seconds: float | None = None,
+                info: LinkInfo | None = None) -> Path:
     """Download only the audio of a platform link into `dest_dir`; returns the file path.
+    `info` is the link's saved extraction (`extract`), which saves extracting it again.
 
     Raises FetchError with a user-safe message (bot check, private video, too long...).
     """
@@ -243,23 +327,13 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     config = config or YtdlpConfig.from_env()
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    cookies_copy = None
-    if config.cookies_file:
-        if not config.cookies_file.is_file():
-            raise FetchError("The configured cookies file is missing (CLIPMAKER_YTDLP_COOKIES).")
-        cookies_copy = dest_dir / ".cookies.txt"
-        shutil.copyfile(config.cookies_file, cookies_copy)
-    cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy),
-           "-f", AUDIO_FORMAT, "--max-filesize", str(max_bytes),
-           "--match-filters", match,
-           "--print", f"pre_process:{_LIVE_TAG}%(live_status)s",
-           "-o", str(dest_dir / "audio.%(ext)s"), "--no-progress",
-           "--print", "after_move:filepath", "--", url]
-    try:
-        proc = _run_ytdlp(cmd, config, "The download")
-    finally:
-        if cookies_copy:
-            cookies_copy.unlink(missing_ok=True)
+    with _cookies(config, dest_dir / ".cookies.txt") as cookies:
+        proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies),
+                           "-f", AUDIO_FORMAT, "--max-filesize", str(max_bytes),
+                           "--match-filters", match,
+                           "--print", f"pre_process:{_LIVE_TAG}%(live_status)s",
+                           "-o", str(dest_dir / "audio.%(ext)s"), "--no-progress",
+                           "--print", "after_move:filepath", *_target(url, info)], config, "The download")
     if proc.returncode != 0:
         log.warning("yt-dlp audio download failed (exit %s): %s", proc.returncode, stderr_digest(proc.stderr))
         raise FetchError(friendly_error(proc.stderr))
@@ -284,11 +358,11 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     # the site may not report a duration up front, so check the file itself too
     from clipmaker.media import probe
     try:
-        info = probe(out)
+        media = probe(out)
     except Exception as exc:
         out.unlink(missing_ok=True)
         raise FetchError("The downloaded file isn't audio or video ffmpeg can read.") from exc
-    if info.duration > max_seconds:
+    if media.duration > max_seconds:
         out.unlink(missing_ok=True)
         raise FetchError(f"The video is too long (limit {limit_text(max_seconds)}).")
     return out
@@ -302,7 +376,7 @@ SECTION_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]/b"
 
 
 def fetch_section(url: str, start: float, end: float, dest: Path, config: YtdlpConfig | None = None,
-                  max_bytes: int = MAX_BYTES) -> Path:
+                  max_bytes: int = MAX_BYTES, info: LinkInfo | None = None) -> Path:
     """Download only [start, end) of a platform video (video + audio) into `dest` (.mp4).
 
     `--force-keyframes-at-cuts` makes the cut frame-accurate, so the file's t=0 is exactly
@@ -312,22 +386,13 @@ def fetch_section(url: str, start: float, end: float, dest: Path, config: YtdlpC
     config = config or YtdlpConfig.from_env()
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cookies_copy = None
-    if config.cookies_file:
-        if not config.cookies_file.is_file():
-            raise FetchError("The configured cookies file is missing (CLIPMAKER_YTDLP_COOKIES).")
-        cookies_copy = dest.parent / f".{dest.stem}.cookies.txt"
-        shutil.copyfile(config.cookies_file, cookies_copy)
-    cmd = [sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies_copy),
-           "-f", SECTION_FORMAT, "--merge-output-format", "mp4", "--max-filesize", str(max_bytes),
-           "--download-sections", f"*{start:.3f}-{end:.3f}", "--force-keyframes-at-cuts",
-           "-o", str(dest.with_suffix("")) + ".%(ext)s", "--no-progress",
-           "--print", "after_move:filepath", "--", url]
-    try:
-        proc = _run_ytdlp(cmd, config, "Downloading a clip's video")
-    finally:
-        if cookies_copy:
-            cookies_copy.unlink(missing_ok=True)
+    with _cookies(config, dest.parent / f".{dest.stem}.cookies.txt") as cookies:
+        proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies),
+                           "-f", SECTION_FORMAT, "--merge-output-format", "mp4", "--max-filesize", str(max_bytes),
+                           "--download-sections", f"*{start:.3f}-{end:.3f}", "--force-keyframes-at-cuts",
+                           "-o", str(dest.with_suffix("")) + ".%(ext)s", "--no-progress",
+                           "--print", "after_move:filepath", *_target(url, info)],
+                          config, "Downloading a clip's video")
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     if proc.returncode != 0 or not lines or not Path(lines[-1]).is_file():
         log.warning("yt-dlp section download failed (exit %s): %s", proc.returncode, stderr_digest(proc.stderr))
@@ -335,10 +400,129 @@ def fetch_section(url: str, start: float, end: float, dest: Path, config: YtdlpC
     return Path(lines[-1])
 
 
+COPY_TIMEOUT_S = 60
+EARLIER_STARTS_S = (0.0, 3.0, 6.0)
+LATE_VIDEO = "the video doesn't start at 0"
+MAX_OFFSET_S = 0.04  # one frame at 25 fps
+_COPY_PROTOCOLS = ("https", "http", "m3u8", "m3u8_native")
+
+
+def _copy_formats(info: LinkInfo) -> list[dict]:
+    """The formats a section is copied from: yt-dlp's choice, except that a plain-https video
+    stream is swapped for the same encoding served as HLS. YouTube slows down long https
+    reads (20 s for 38 s of video, against 4 s from HLS)."""
+    formats = list(info.data.get("requested_formats") or [info.data])
+    video = formats[0]
+    if len(formats) > 1 and video.get("protocol") == "https":
+        same = [f for f in info.data.get("formats") or [] if f.get("protocol") == "m3u8_native" and f.get("url")
+                and all(f.get(k) == video.get(k) for k in ("vcodec", "width", "height"))
+                and abs((f.get("fps") or 0) - (video.get("fps") or 0)) < 1]
+        formats[:1] = same[:1] or [video]
+    return formats
+
+
+def copy_section(info: LinkInfo, start: float, end: float, dest: Path, config: YtdlpConfig | None = None,
+                 max_bytes: int = MAX_BYTES, audio: Path | None = None) -> tuple[Path, float] | None:
+    """[start, end) of the link's video as a stream copy from its extracted URLs (L2, D-077),
+    in seconds and with no re-encode: (file, the source time of its t=0). The cut is exact:
+    ffmpeg copies from the previous keyframe and marks the frames before the start as not
+    shown (MP4 edit list). Every file is checked (`section_problem`; `audio` is the source's
+    whole audio when the job has it). An HLS seek sometimes lands one segment late; then a
+    slightly earlier start is tried. None = use `fetch_section`."""
+    config = config or YtdlpConfig.from_env()
+    formats = _copy_formats(info)
+    if not all(f.get("url") and f.get("protocol") in _COPY_PROTOCOLS for f in formats):
+        return None
+    if config.proxy and not config.proxy.startswith("http://"):
+        return None  # ffmpeg only speaks to HTTP proxies
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    problem = None
+    for earlier in EARLIER_STARTS_S:
+        a = max(0.0, start - earlier)
+        problem = _copy_range(formats, a, end, dest, config, max_bytes) or section_problem(dest, a, end, audio)
+        if problem is None:
+            return dest, a
+        if problem != LATE_VIDEO or a == 0:
+            break
+    log.warning("copying a clip's section failed (%s); downloading it through yt-dlp", problem)
+    dest.unlink(missing_ok=True)
+    return None
+
+
+def _copy_range(formats: list[dict], start: float, end: float, dest: Path, config: YtdlpConfig,
+                max_bytes: int) -> str | None:
+    """Run the copy; the reason when it failed."""
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    for f in formats:
+        headers = "".join(f"{k}: {v}\r\n" for k, v in (f.get("http_headers") or {}).items())
+        cmd += ["-protocol_whitelist", "http,https,httpproxy,tls,tcp,crypto", "-rw_timeout", "30000000"]
+        cmd += ["-headers", headers] if headers else []
+        cmd += ["-http_proxy", config.proxy] if config.proxy else []
+        cmd += ["-ss", f"{start:.3f}", "-i", f["url"]]
+    cmd += ["-map", "0:v:0", "-map", f"{len(formats) - 1}:a:0", "-t", f"{end - start:.3f}",
+            "-c", "copy", "-fs", str(max_bytes), "-movflags", "+faststart", str(dest)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=COPY_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return "timed out"
+    if proc.returncode != 0 or "failed to open segment" in proc.stderr.lower():
+        # signed URLs never go to the log
+        return "ffmpeg: " + re.sub(r"https?://\S+", "<url>", stderr_digest(proc.stderr, 400))
+    return None
+
+
+def section_problem(path: Path, start: float, end: float, audio: Path | None = None) -> str | None:
+    """Why a copied section can't be trusted, or None: both streams there, starting at 0 and
+    long enough, and (with the source's `audio`) at the right place to within a frame."""
+    import json
+
+    proc = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", str(path)],
+                          capture_output=True, text=True)
+    streams = {s.get("codec_type"): s for s in json.loads(proc.stdout or "{}").get("streams", [])}
+    if not {"video", "audio"} <= set(streams):
+        return "a stream is missing"
+    for kind in ("video", "audio"):
+        if abs(float(streams[kind].get("start_time") or 0)) > 0.1:
+            return LATE_VIDEO if kind == "video" else "the audio doesn't start at 0"
+        if float(streams[kind].get("duration") or 0) < end - start - 0.5:
+            return f"the {kind} is too short"
+    if audio is not None:
+        offset = audio_offset(path, audio, start, end)
+        if offset is None or abs(offset) > MAX_OFFSET_S:
+            return "its place in the source can't be checked" if offset is None else f"it is off by {offset:+.3f} s"
+    return None
+
+
+def audio_offset(section: Path, audio: Path, start: float, end: float, reach: float = 1.0) -> float | None:
+    """Seconds by which `section` (cut at `start`) lags the source's `audio`, by
+    cross-correlation; None when there's no clear match (silence, different sound)."""
+    import numpy as np
+
+    from clipmaker.transcribe import SAMPLE_RATE, load_audio_range
+
+    length = min(20.0, end - start - 2 * reach)
+    if length < 2.0:
+        return None
+    a, _ = load_audio_range(section, reach, reach + length)
+    b, _ = load_audio_range(audio, start, start + length + 2 * reach)
+    if len(a) < SAMPLE_RATE or len(b) <= len(a):
+        return None
+    n = 1 << (len(a) + len(b)).bit_length()
+    corr = np.fft.irfft(np.fft.rfft(b, n) * np.conj(np.fft.rfft(a, n)), n)[:len(b) - len(a) + 1]
+    peak = int(np.argmax(corr))
+    energy = np.sqrt(float((a ** 2).sum()) * float((b[peak:peak + len(a)] ** 2).sum()))
+    if energy <= 1e-6 or corr[peak] / energy < 0.6:  # different encodes of the same sound: ~0.95+
+        return None
+    return reach - peak / SAMPLE_RATE
+
+
 def section_source(url: str, dest_dir: Path, duration: float | None = None,
-                   config: YtdlpConfig | None = None, pad: float = SECTION_PAD_S):
+                   config: YtdlpConfig | None = None, pad: float = SECTION_PAD_S,
+                   info: LinkInfo | None = None, audio: Path | None = None):
     """A `video_source` for run_pipeline: fetches each selected clip's range (+ `pad` s on
-    both sides) and returns (local file, its start time in the source)."""
+    both sides) and returns (local file, its start time in the source). With the link's
+    `info` it is copied straight from the extracted URLs when possible (`copy_section`)."""
     dest_dir = Path(dest_dir)
 
     def source(clip: dict) -> tuple[Path, float]:
@@ -346,7 +530,9 @@ def section_source(url: str, dest_dir: Path, duration: float | None = None,
         b = float(clip["end"]) + pad
         if duration:
             b = min(b, float(duration))
-        return fetch_section(url, a, b, dest_dir / f"{clip['id']}_source.mp4", config), a
+        dest = dest_dir / f"{clip['id']}_source.mp4"
+        copied = copy_section(info, a, b, dest, config, audio=audio) if info else None
+        return copied or (fetch_section(url, a, b, dest, config, info=info), a)
 
     return source
 

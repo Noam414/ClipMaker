@@ -148,9 +148,12 @@ class ClipRefiner:
     as soon as the clips are chosen). Only the clip's own audio is decoded. Merging the words
     into the shared transcript is locked; `snapshot()` copies the segments under the same lock."""
 
-    def __init__(self, input_path: str | Path, transcript: dict, model: str | bool | None = None,
-                 words_fn=None):
-        self.input_path, self.transcript = Path(input_path), transcript
+    def __init__(self, input_path: str | Path | None, transcript: dict, model: str | bool | None = None,
+                 words_fn=None, audio_of=None):
+        """`audio_of(clip)` -> (file, its start time in the source) when each clip has its own
+        file (D-076); otherwise every clip's audio comes from `input_path`."""
+        self.audio_of = audio_of or (lambda clip: (Path(input_path), 0.0))
+        self.transcript = transcript
         self.name = refine_model(model)
         self.lock = threading.Lock()
         self._fn, self._fn_lock, self.done = words_fn, threading.Lock(), []
@@ -174,9 +177,9 @@ class ClipRefiner:
             return False
         from clipmaker.transcribe import load_audio_range
 
-        a = max(0.0, clip["start"] - PAD_S)
-        samples, a = load_audio_range(self.input_path, a, clip["end"] + PAD_S)
-        words = fn(samples, a)
+        path, off = self.audio_of(clip)
+        samples, a = load_audio_range(path, max(0.0, clip["start"] - off - PAD_S), clip["end"] - off + PAD_S)
+        words = fn(samples, a + off)
         inside = [w["word"] for w in words
                   if w["end"] > clip["start"] + OVERLAP_S and w["start"] < clip["end"] - OVERLAP_S]
         with self.lock:

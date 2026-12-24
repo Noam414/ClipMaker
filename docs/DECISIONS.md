@@ -12,6 +12,24 @@ Template:
 - How to reverse:
 ```
 
+## D-077: Links: one extraction per job, sections by checked stream copy (built, 2026-12-24)
+- Decision: builds the D-074 plan (L1, L2). `platforms.extract` runs yt-dlp once per job (`-J`); captions, audio and the fallback section download reuse the saved info with `--load-info-json` (yt-dlp extracts again by itself when a saved URL fails). The file holds signed URLs: mode 0600, deleted when the job ends. `platforms.copy_section` cuts each clip's section with `ffmpeg -ss … -c copy`.
+- Every copy is checked before use (`section_problem`): both streams present, starting at 0, long enough and, when the job has the audio, the right place to within 40 ms by cross-correlation. Any problem falls back to the old yt-dlp re-encode for that clip.
+- Found on a real link tonight (CC-BY talk, 11 min):
+  - YouTube's offer changes between runs: muxed HLS (`96`) once, separate https video + Opus (`137`+`251`) the next time. Plain https is slowed down (38 s of video in 20–23 s), so the same encoding is taken from its HLS twin (`270`: 2.5–5 s). Decoded frames of `137` and `270` are identical (same MD5 over 20 s).
+  - An HLS seek can land one segment late (video began 4.56 s after the audio). The check catches it and the cut is retried 3 s, then 6 s earlier.
+  - Offset against the downloaded audio: 0.000 s.
+- Known limit: the section keeps YouTube's codec (H.264 tonight; Opus audio, possibly AV1/VP9), which older Safari may not play in the in-page preview; the finished MP4 is unaffected. The old path always re-encoded to H.264. See L8.
+- How to reverse: don't pass `info` to `section_source` (every section then goes through `fetch_section`).
+
+## D-076: YouTube captions choose the moments, as built (2026-12-24)
+- Decision: builds D-075 (L0). `ytcaptions.pick_track` takes captions only in the language spoken in the video (uploaded first, then auto; never a translation) as `json3`. `run_pipeline(selection=...)` picks clips from them with the usual scoring. Each clip's section (±4 s) is then transcribed by our fast engine, `snap_clip` sets the exact start/end from our own sentences, and refine works on the section's audio. The caption words are dropped as soon as the clips are chosen.
+- Auto captions have word starts only and no punctuation: word ends are estimated, and phrases (split at pauses, long runs at their widest pause) stand in for sentences.
+- `snap_clip` looks for the nearest run of whole sentences; an edge without a real pause costs as much as 2 s of distance, an edge inside an unfinished sentence 4 s. Clips can move at most halfway to their neighbour, so they never overlap.
+- Falls back to the audio path when: no captions in the spoken language, Twitch, fewer than 20 words, a failed caption download, or captions covering < 80 % of the **video** (how much of the *speech* they cover can't be known without the audio; this is stricter, so it only costs speed). Also when the captions run fails before any clip was finished.
+- Alternatives considered: refining straight from YouTube's times without our fast pass (cuts then depend on estimated word times); asking for the audio in parallel just in case (uses the bandwidth and CPU the first clip needs).
+- How to reverse: `CLIPMAKER_YT_CAPTIONS=0`.
+
 ## D-075: YouTube's captions choose the moments; our ASR makes every clip's words (owner, 2026-12-23)
 - Decision (owner): for YouTube links, the first selection of moments uses YouTube's own captions (uploaded ones first, else auto-generated, `json3` with word times), fetched in the single extraction of D-074, so neither the audio nor the full transcription are on the path. After that, each chosen clip's section is transcribed by our ASR (fast engine for the preview, refine for the MP4; for Hebrew, the Zipformer on the section). Its boundaries are re-snapped to our sentences, and every word shown in a clip is ours. Fallback to the audio path when captions are missing or poor, and for Twitch. Build plan and quality gates: SPEED_PLAN.md, item L0.
 - Alternatives considered: our own full transcription (today, about a minute for an hour of audio on CPU); YouTube's captions as the clip captions too (rejected by the owner: not accurate enough).

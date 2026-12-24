@@ -60,6 +60,7 @@ All settings are environment variables; the full commented list is `.env.example
 | `CLIPMAKER_RENDER_WORKERS` / `CLIPMAKER_ASR_WORKERS` | auto / auto | parallel encoders / recognizers; auto = one per CPU core (up to 4) |
 | `CLIPMAKER_REFINE` | unset | model for "Accurate captions" (`small.en` when unset) or to force it on for every job |
 | `CLIPMAKER_LLM_SCORING` + `ANTHROPIC_API_KEY` | off | optional LLM re-ranking of clips (H-004) |
+| `CLIPMAKER_YT_CAPTIONS` | `1` | YouTube's captions choose the moments, ClipMaker transcribes only the chosen clips; `0` transcribes the whole audio (D-076) |
 | `CLIPMAKER_YTDLP_COOKIES` / `CLIPMAKER_YTDLP_PROXY` | unset | only if YouTube keeps showing its bot check (H-007) |
 
 ## Guardrails for a public site

@@ -25,6 +25,7 @@ def report(result: dict) -> dict:
     rep = speed_report(result, total, duration) or {}
     rep["clip_count"] = len(result.get("clips") or [])
     rep["video_source"] = result.get("video_source", "file")
+    rep["selection_source"] = result.get("selection_source", "asr")
     return rep
 
 

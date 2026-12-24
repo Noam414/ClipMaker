@@ -245,7 +245,7 @@ def _process(argv: list[str]) -> int:
     from clipmaker.hls import is_hls
     from clipmaker.platforms import platform_link_ok, platform_of
 
-    video_source = None
+    video_source = link = None
     if is_url(source) and platform_of(source):
         if not args.rights:
             print("clipmaker: add --rights to confirm you own this video or have the rights to use it",
@@ -254,13 +254,10 @@ def _process(argv: list[str]) -> int:
         if not platform_link_ok(source):
             print("clipmaker: paste the link of a single video, VOD or clip", file=sys.stderr)
             return 2
-        from clipmaker.media import probe
-        from clipmaker.platforms import fetch_audio, section_source
+        from clipmaker.links import Link
 
-        try:  # audio first; only the selected clips' video is downloaded later (M5.5)
-            url = source
-            source = fetch_audio(url, Path(args.out) / "source")
-            video_source = section_source(url, Path(args.out) / "source" / "sections", probe(source).duration)
+        try:  # only the selected clips' video is downloaded (M5.5)
+            link = Link(source, Path(args.out) / "source", Path(args.out) / "source" / "sections", args.language)
         except FetchError as exc:
             print(f"clipmaker: {exc}", file=sys.stderr)
             return 2
@@ -280,14 +277,26 @@ def _process(argv: list[str]) -> int:
         except FetchError as exc:
             print(f"clipmaker: {exc}", file=sys.stderr)
             return 2
-    result = run_pipeline(source, args.out, language=args.language, transcribe=not args.no_transcribe,
-                          captions=not args.no_captions, max_clips=args.max_clips,
-                          remove_dead_air=not args.keep_pauses, reframe=not args.static_crop,
-                          caption_style=args.caption_style, keywords=not args.no_keywords,
-                          emoji=args.emoji, hook_title=not args.no_title,
-                          progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
-                          layout=args.layout, aspect=args.aspect, brand=brand, video_source=video_source,
-                          thorough=args.thorough, refine=args.refine)
+    def run(inputs: dict) -> dict:
+        return run_pipeline(inputs.pop("input_path"), args.out, language=args.language,
+                            transcribe=not args.no_transcribe, captions=not args.no_captions, max_clips=args.max_clips,
+                            remove_dead_air=not args.keep_pauses, reframe=not args.static_crop,
+                            caption_style=args.caption_style, keywords=not args.no_keywords,
+                            emoji=args.emoji, hook_title=not args.no_title,
+                            progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
+                            layout=args.layout, aspect=args.aspect, brand=brand,
+                            thorough=args.thorough, refine=args.refine, **inputs)
+
+    if link:
+        from clipmaker.links import run_link
+
+        try:
+            result = run_link(link, run)
+        except FetchError as exc:
+            print(f"clipmaker: {exc}", file=sys.stderr)
+            return 2
+    else:
+        result = run({"input_path": source, "video_source": video_source})
     print(json.dumps({"clips": len(result["clips"]), "out": str(args.out)}))
     return 0
 

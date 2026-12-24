@@ -70,6 +70,7 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
 
 
 PRESCAN_FIXTURE = "long_talk"
+CAPTIONS_FIXTURE = "long_talk"  # D-076
 REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
 
 
@@ -134,6 +135,28 @@ def _refine_metrics(gt: dict, full: dict) -> dict:
     return {"refined_clip_caption_wer": clip_caption_wer(clips, gt["speech_segments"]),
             "refine_s": round(elapsed, 2), "refine_fillers_cut": found, "fillers_in_clips": spoken,
             "filler_probe_hits": hits, "filler_probe_misses": misses, "filler_probe_false_cuts": false_cuts}
+
+
+def _captions_metrics(name: str, gt: dict) -> dict:
+    """D-076: the YouTube path on one fixture. Clips are chosen from YouTube-like captions made
+    from the ground truth; cuts and words must come from our ASR on each clip's section."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import ytlike
+
+    from clipmaker import ytcaptions
+
+    out = RESULTS / "clips" / f"{name}_captions"
+    selection = ytcaptions.selection_from(ytlike.json3(gt), "auto", gt["language"], gt["duration"])
+    result = run_pipeline(None, out, language=gt["language"], selection=selection,
+                          video_source=ytlike.local_sections(FIXTURES / gt["file"], out / "sections",
+                                                             gt["duration"], ytcaptions.SECTION_PAD_S))
+    m = score_fixture(gt, result, out, 0.0, RESULTS / "frames" / f"{name}_captions")["metrics"]
+    t = result["timings"]
+    return {**{f"captions_{k}": m.get(k) for k in ("boundary_accuracy", "hook_start_rate", "dead_air_remaining_s",
+                                                   "clip_caption_wer", "face_inside_rate", "valid_output_rate")},
+            "captions_preview_ready_s": t.get("preview_ready_seconds"), "captions_first_mp4_s": t.get("first_clip_seconds"),
+            "captions_total_s": t["total_seconds"],
+            "captions_foreign_words": json.dumps([result["clips"], result["transcript"]]).count('"youtube"')}
 
 
 def _prescan_ranking_metrics(name: str, gt: dict) -> dict:
@@ -238,6 +261,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{PRESCAN_FIXTURE} (prescan): {json.dumps(scan)}", flush=True)
         except Exception as exc:
             per_fixture[PRESCAN_FIXTURE]["error"] = f"prescan: {type(exc).__name__}: {exc}"
+    if CAPTIONS_FIXTURE in results:
+        try:
+            cap = _captions_metrics(CAPTIONS_FIXTURE, manifest["fixtures"][CAPTIONS_FIXTURE])
+            per_fixture[CAPTIONS_FIXTURE]["metrics"].update(cap)
+            summary.update(cap)
+            print(f"{CAPTIONS_FIXTURE} (captions): {json.dumps(cap)}", flush=True)
+        except Exception as exc:
+            per_fixture[CAPTIONS_FIXTURE]["error"] = f"captions: {type(exc).__name__}: {exc}"
     if REFINE_FIXTURE in results and not (args.only and REFINE_FIXTURE not in args.only):
         try:
             ref = _refine_metrics(manifest["fixtures"][REFINE_FIXTURE], results[REFINE_FIXTURE])

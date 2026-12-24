@@ -18,7 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
-from clipmaker.media import probe
+from clipmaker.media import ProbeResult, probe
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ def render_workers(n_clips: int) -> int:
     return max(1, min(wanted, n_clips))
 
 
-def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | None = None,
+def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: str | None = None,
                  transcribe: bool = True, max_clips: int | None = None,
                  clip_cap: int | None = None,
                  render: bool = True, captions: bool = True,
@@ -48,7 +48,8 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  on_preview: Callable[[dict], None] | None = None,
-                 video_source: Callable[[dict], tuple[Path, float]] | None = None) -> dict:
+                 video_source: Callable[[dict], tuple[Path, float]] | None = None,
+                 selection: dict | None = None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
@@ -59,25 +60,41 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
     `video_source(clip)` (M5.5 sections mode): `input_path` is then audio only, and the
     video of each selected clip comes from `video_source`, which returns a local file and
     that file's start time in the source (e.g. a platform link's padded section). Scene
-    detection, reframing and render then run on that file, with times shifted back."""
+    detection, reframing and render then run on that file, with times shifted back.
+
+    `selection` (D-076, with `video_source` only; `input_path` may be None): a transcript that
+    only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
+    then transcribed here: its exact start/end and all its words come from that."""
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
-    input_path = Path(input_path)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    info = probe(input_path)
+    if selection:
+        if not (video_source and render):
+            raise ValueError("selection needs a video_source and rendering")
+        info = ProbeResult(selection["duration"], None, None, False, True, None)
+    else:
+        input_path = Path(input_path)
+        info = probe(input_path)
     result = {
         "schema_version": CLIPS_SCHEMA_VERSION,
-        "input": {"file": input_path.name, **asdict(info)},
+        "input": {"file": input_path.name if input_path else None, **asdict(info)},
+        "selection_source": selection["source"] if selection else "asr",
         "transcript": None,
         "scene_cuts": None,
         "clips": [],
         "timings": {},
     }
     t0 = time.perf_counter()
-    info_ok = info.has_audio and transcribe
+    info_ok = info.has_audio and transcribe and not selection
+    if selection:
+        from clipmaker.refine import preload
+
+        preload(refine, selection["language"])
+        result["selection"] = {k: v for k, v in selection.items() if k not in ("source", "segments")}
+        result["transcript"] = {"language": selection["language"], "model": "sections",
+                                "segments": selection["segments"]}
     if info_ok:
         from clipmaker.transcribe import transcribe as run_asr
 
@@ -131,6 +148,11 @@ def run_pipeline(input_path: str | Path, out_dir: str | Path, language: str | No
                 "duration": round(c.duration, 3), "text": c.text, "score": c.score,
                 "score_parts": parts[id(c)],
             })
+        if selection:
+            if not result["clips"]:
+                raise ValueError("The captions gave no clip.")
+            # from here on the transcript is ours; `render_clips` fills it in clip by clip
+            result["transcript"]["segments"] = []
     # M10 (D-070): when clips are rendered, refine and scene detection run per clip in
     # `render_clips`, off the path to the first preview; otherwise here.
     rendering = bool(render and result["clips"] and (info.has_video or video_source))
@@ -247,7 +269,11 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     clips, timings, segments = result["clips"], result["timings"], result["transcript"]["segments"]
     ranked = sorted(clips, key=lambda c: -c["score"])
     rank = {c["id"]: i for i, c in enumerate(ranked)}
-    refiner = ClipRefiner(input_path, result["transcript"], refine) if refine_model(refine) else None
+    # D-076: the clips were chosen from captions; each clip's words come from its own section
+    located: dict[str, tuple] | None = {} if result.get("selection_source", "asr") != "asr" else None
+    refiner = ClipRefiner(input_path, result["transcript"], refine,
+                          audio_of=(lambda c: located[c["id"]][:2]) if located is not None else None) \
+        if refine_model(refine) else None
     if refiner is not None and not refiner.usable:
         refiner = None
     local = threading.local()  # one face detector per worker: cv2 detectors aren't thread-safe
@@ -255,6 +281,37 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     sources: dict[str, tuple] = {}  # clip id -> (file, its offset, probe info, scene cuts, plan)
     spent: dict[str, dict] = {}
     raw = [{**s, "words": list(s["words"])} for s in segments]  # the fast words, for previews
+
+    seg_lock = refiner.lock if refiner else threading.Lock()
+    if located is not None:
+        from clipmaker.refine import available
+        from clipmaker.ytcaptions import clip_limits
+
+        limits = clip_limits(clips, info.duration)
+        fast_only = bool(refiner and available())
+
+    def locate(clip: dict, src: Path, off: float, vinfo) -> None:
+        """Our own words for this clip's section, and its exact start and end from them."""
+        from clipmaker.transcribe import transcribe
+        from clipmaker.ytcaptions import snap_clip, trim_segments
+
+        found = transcribe(src, language=result["transcript"]["language"], selection_only=fast_only).to_dict()
+        ours = [{**s, "start": round(s["start"] + off, 3), "end": round(s["end"] + off, 3),
+                 "words": [{**w, "start": round(w["start"] + off, 3), "end": round(w["end"] + off, 3)}
+                           for w in s["words"]]} for s in found["segments"]]
+        lo, hi = limits[clip["id"]]
+        clip["selected"] = [clip["start"], clip["end"]]
+        clip["start"], clip["end"] = snap_clip(clip["start"], clip["end"], ours,
+                                               (off, off + vinfo.duration), (lo, hi), info.duration)
+        clip["duration"] = round(clip["end"] - clip["start"], 3)
+        ours = trim_segments(ours, min(lo, clip["start"]), max(hi, clip["end"]))
+        clip["text"] = " ".join(w["word"] for s in ours for w in s["words"]
+                                if clip["start"] <= (w["start"] + w["end"]) / 2 < clip["end"])
+        located[clip["id"]] = (src, off, [{**s, "words": list(s["words"])} for s in ours])
+        with seg_lock:
+            segments.extend(ours)
+            segments.sort(key=lambda s: s["start"])
+        events.put(("located", clip, None))
 
     def plan(clip: dict) -> None:
         if opts["reframe"] and not hasattr(local, "detector"):
@@ -267,7 +324,10 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             clip["source_offset"] = round(off, 3)
         else:
             src, off, vinfo = input_path, 0.0, info
-        t1 = time.perf_counter()
+        t_fetched = t1 = time.perf_counter()
+        if located is not None:
+            locate(clip, src, off, vinfo)
+            t1 = time.perf_counter()
         cuts = [round(t + off, 3) for t in detect_scene_cuts(src)] if video_source \
             else detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
         t2 = time.perf_counter()
@@ -275,11 +335,13 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         spent[clip["id"]] = {"scenes_seconds": round(t2 - t1, 3),
                              "reframe_seconds": round(time.perf_counter() - t2, 3)}
         if video_source:
-            spent[clip["id"]]["fetch_seconds"] = round(t1 - t0, 3)
+            spent[clip["id"]]["fetch_seconds"] = round(t_fetched - t0, 3)
+        if located is not None:
+            spent[clip["id"]]["transcribe_seconds"] = round(t1 - t_fetched, 3)
         sources[clip["id"]] = (src, off, vinfo, cuts, planned)
         # its own copy: the real entry gets its final words, title and file later
         entry = dict(clip)
-        add_preview(entry, off, vinfo, raw, planned, opts)
+        add_preview(entry, off, vinfo, located[clip["id"]][2] if located is not None else raw, planned, opts)
         if on_preview:
             on_preview(entry)
 
@@ -290,7 +352,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
 
     def encode(clip: dict) -> None:
         src, off, vinfo, cuts, planned = sources[clip["id"]]
-        segs = refiner.snapshot() if refiner else raw
+        segs = refiner.snapshot() if refiner else located[clip["id"]][2] if located is not None else raw
         words = [w for seg in segs for w in seg["words"]]
         render_clip_entry(clip, src, off, vinfo, words, segs, cuts, out_dir, None, opts,
                           planned=planned)
@@ -330,7 +392,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         first = ranked if video_source else ranked[:1]
         for c in first:
             submit(pool_for(c), (1, rank[c["id"]]), "planned", c, plan)
-        if refiner:  # the best clip's refine runs alongside its planning; the others' after
+        if refiner and located is None:  # the best clip's refine runs alongside its planning; the others' after
             for c in (ranked if video_source else ranked[:1]):
                 submit(refine_pool, (rank[c["id"]],), "refined", c, refine_one)
         while done < len(clips):
@@ -359,6 +421,9 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
                 if not planned_ids:  # M10: the first clip that can be watched in the page
                     timings["preview_ready_seconds"] = round(time.perf_counter() - started, 3)
                 planned_ids.add(cid)
+            elif kind == "located":  # its exact range is known, so its words can be refined
+                if refiner:
+                    submit(refine_pool, (rank[cid],), "refined", clip, refine_one)
             elif kind == "refined":
                 refined.add(cid)
                 if refiner and len(refined) == len(clips):
@@ -381,6 +446,12 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         pool.shutdown()
         if refine_pool:
             refine_pool.shutdown()
+    if located is not None:
+        from clipmaker.segment import split_sentences
+
+        result["transcript"]["text"] = " ".join(s["text"] for s in segments)
+        result["sentences"] = [asdict(x) for x in split_sentences(segments)]
+        timings["transcribe_in_render"] = True
     if refiner:
         result["refine"] = refiner.summary()
         timings["refine_in_render"] = True  # it overlaps with, and is part of, render_seconds
