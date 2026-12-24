@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-079: Twitch VOD sections come from our own HLS reader, copied (L3, 2026-12-24)
+- Decision: for `twitch:vod`, `hls.copy_section` downloads only the segments a clip needs and cuts them with a stream copy; the copy is checked against the VOD's audio (D-077). If it fails, `hls.fetch_section` (re-encode) takes over instead of yt-dlp. Twitch clips are plain MP4 files and use the ordinary copy.
+- Why: Twitch's fMP4 timestamps don't match the playlist (62 s off on the measured VOD). ffmpeg's own HLS seek then never finds the place and reads to the end of the VOD, and yt-dlp's `--download-sections` relies on that same seek.
+- Measured on one public 71-min VOD (1080p60; files deleted after): extraction 1.5 s, full audio 30.5 s (109 MB), a 32-s section 3.5–3.7 s with a 17 ms offset (one frame) at 10, 40 and 67 min; the re-encoding fallback took 12.2 s.
+- Known limits: a clip across a splice in an edited Twitch *highlight* can't be copied; highlights as a whole weren't tested end to end. With `CLIPMAKER_YTDLP_PROXY` set, our HLS reader isn't used and yt-dlp's slow path runs.
+- How to reverse: make `platforms.is_twitch` return False.
+
 ## D-078: Twitch links: the extractor allowlist names real extractors (2026-12-24)
 - Decision: `platforms.EXTRACTORS` is `youtube, twitch:vod, twitch:clips`. yt-dlp matches `--use-extractors` against full extractor names, so the earlier bare `twitch` matched nothing and **every Twitch link failed** ("No suitable extractor") since D-019. A test now checks each accepted kind of link against yt-dlp's own extractor list, offline.
 - Alternatives considered: `twitch.*` (would also allow channel pages, collections and live streams, which the site refuses anyway).

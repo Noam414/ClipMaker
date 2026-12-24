@@ -37,7 +37,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [x] L0. (Owner decision, FIRST) YouTube links: pick moments from YouTube's captions (no audio download, no full transcription); then each clip's section is transcribed by our ASR, its start/end re-snapped to our sentences, and all clip words/captions are ours. Fallback to the audio path (no captions, Twitch, low coverage) (D-075, built in D-076)
   - [x] L1. Extract once per job (yt-dlp `-J` saved; ~4.1 s saved per section, fewer bot-check requests)
   - [x] L2. Sections by `ffmpeg -c copy` from the stored URL, offset checked by audio cross-correlation, fallback to re-encode (measured 38.8 s → 1.7 s per 30-s 1080p section, frame-exact) (L1, L2: D-077)
-  - [ ] L3. Twitch the same way
+  - [x] L3. Twitch the same way: VOD sections copied by our HLS reader in ~3.5 s; Twitch links were refused altogether before (D-078, D-079)
   - [ ] L4. Parallel HLS segments for a section (only if ≥ 3 % on top of L2)
   - [ ] L5. All sections start downloading as soon as the clips are chosen
   - [ ] L6. Transcribe while the audio downloads (same words)

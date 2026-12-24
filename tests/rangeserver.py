@@ -9,6 +9,7 @@ import functools
 import http.server
 import os
 import re
+import socket
 import threading
 from contextlib import contextmanager
 
@@ -16,6 +17,11 @@ _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    def setup(self):
+        # large automatic buffers took MBs the client never read, so byte counts depended on load
+        self.request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * 1024)
+        super().setup()
+
     stats = None  # set per server: {"bytes": int, "requests": int}
 
     def log_message(self, *a):

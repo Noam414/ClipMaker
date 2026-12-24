@@ -44,6 +44,7 @@ class Segment:
     start: float
     duration: float
     byterange: tuple[int, int] | None = None  # (offset, length)
+    init: "Segment | None" = None  # the fMP4 init section in force at this segment
 
 
 @dataclass
@@ -151,7 +152,7 @@ def parse_media(text: str, base: str) -> MediaPlaylist:
             rng = _byterange(br, last_end.get(uri, 0)) if br else None
             if rng:
                 last_end[uri] = rng[0] + rng[1]
-            pl.segments.append(Segment(uri, t, dur, rng))
+            pl.segments.append(Segment(uri, t, dur, rng, pl.init))
             t += dur
             dur, br = None, None
             if len(pl.segments) > MAX_SEGMENTS:
@@ -359,6 +360,28 @@ def fetch_section(url: str, start: float, end: float, dest, stream: Stream | Non
         for f in files + [tmp]:
             f.unlink(missing_ok=True)
     log.info("HLS section %.1f-%.1f s: %d segments, %d bytes", start, end, len(segs), budget.used)
+    return dest
+
+
+def copy_section(url: str, start: float, end: float, dest, max_bytes: int = fetch.MAX_BYTES) -> Path:
+    """[start, end) of an fMP4 HLS link as a stream copy (D-079), with t=0 at `start`. Only the
+    segments it needs are read. Their place comes from the playlist's durations, not from their
+    timestamps, which can start anywhere (62 s off on a Twitch VOD; ffmpeg's own HLS seek then
+    reads to the end of the stream). The caller should check the result against the audio."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    opener = fetch.build_opener()
+    video = resolve(url, opener).video
+    segs = _overlapping(video, start, end)
+    if not segs or segs[0].init is None or any(s.init != segs[0].init for s in segs):
+        raise FetchError("This part of the stream can't be copied.")  # MPEG-TS, or a splice inside it
+    raw = dest.with_name(dest.stem + ".raw.mp4")
+    try:
+        _download_segments(MediaPlaylist(segs, segs[0].init), segs, raw, opener, _Budget(max_bytes))
+        _ffmpeg(["-ss", f"{max(0.0, start - segs[0].start):.3f}", "-i", str(raw), "-t", f"{end - start:.3f}",
+                 "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", str(dest)])
+    finally:
+        raw.unlink(missing_ok=True)
     return dest
 
 

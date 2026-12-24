@@ -129,3 +129,29 @@ def test_https_video_is_copied_from_its_hls_twin(tmp_path):
         LinkInfo(tmp_path, {"requested_formats": [v, audio], "formats": formats}))]
     assert ids([v, audio, other, twin]) == ["270", "140"]
     assert ids([v, audio, other]) == ["137", "140"]  # never another codec
+
+
+def test_twitch_vod_with_shifted_timestamps(tmp_path, monkeypatch):
+    """D-079: fMP4 segments whose timestamps start 62 s late, as on a real Twitch VOD. The
+    section comes from the playlist's durations and is checked against the audio."""
+    from clipmaker import hls, platforms
+
+    if not VIDEO.is_file():
+        pytest.skip("fixtures missing; run python3 scripts/make_test_videos.py")
+    monkeypatch.setenv("CLIPMAKER_ALLOW_PRIVATE_URLS", "1")
+    vod = tmp_path / "vod"
+    vod.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(VIDEO), "-c:v", "libx264", "-preset", "ultrafast", "-g", "60",
+                    "-c:a", "aac", "-output_ts_offset", "62", "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+                    "-hls_segment_type", "fmp4", str(vod / "v.m3u8")], check=True)
+    with serve(vod) as (url, stats):
+        info = platforms.LinkInfo(tmp_path / "x.json", {
+            "extractor": "twitch:vod", "protocol": "m3u8_native", "url": f"{url}/v.m3u8"})
+        out, start = platforms.copy_section(info, 21.3, 29.0, tmp_path / "s.mp4", audio=VIDEO)
+        assert start == 21.3 and abs(platforms.audio_offset(out, VIDEO, 21.3, 29.0)) <= platforms.MAX_OFFSET_S
+        assert stats["requests"] <= 6  # the playlist, the init section and only the needed segments
+        # a copy in the wrong place is refused, and the re-encoding HLS reader takes over
+        monkeypatch.setattr(hls, "copy_section", lambda *a: (_ for _ in ()).throw(platforms.FetchError("no")))
+        source = platforms.section_source("https://www.twitch.tv/videos/1", tmp_path / "sec", 60.0, info=info, audio=VIDEO)
+        path, off = source({"id": "c", "start": 23.0, "end": 30.0})
+        assert off == 21.0 and abs(platforms.audio_offset(path, VIDEO, 21.0, 32.0)) <= platforms.MAX_OFFSET_S

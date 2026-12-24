@@ -442,7 +442,8 @@ def copy_section(info: LinkInfo, start: float, end: float, dest: Path, config: Y
     problem = None
     for earlier in EARLIER_STARTS_S:
         a = max(0.0, start - earlier)
-        problem = _copy_range(formats, a, end, dest, config, max_bytes) or section_problem(dest, a, end, audio)
+        copy = _copy_twitch if is_twitch(info) else _copy_range
+        problem = copy(formats, a, end, dest, config, max_bytes) or section_problem(dest, a, end, audio)
         if problem is None:
             return dest, a
         if problem != LATE_VIDEO or a == 0:
@@ -471,6 +472,26 @@ def _copy_range(formats: list[dict], start: float, end: float, dest: Path, confi
     if proc.returncode != 0 or "failed to open segment" in proc.stderr.lower():
         # signed URLs never go to the log
         return "ffmpeg: " + re.sub(r"https?://\S+", "<url>", stderr_digest(proc.stderr, 400))
+    return None
+
+
+def is_twitch(info: LinkInfo | None) -> bool:
+    """A Twitch VOD (HLS). Twitch clips are plain MP4 files and need nothing special."""
+    return bool(info and str(info.data.get("extractor") or "").startswith("twitch")
+                and info.data.get("protocol") == "m3u8_native")
+
+
+def _copy_twitch(formats: list[dict], start: float, end: float, dest: Path, config: YtdlpConfig,
+                 max_bytes: int) -> str | None:
+    """Twitch VODs: ffmpeg can't seek in their playlists, so our own HLS reader does (D-079)."""
+    from clipmaker import hls
+
+    if config.proxy:
+        return "the HLS reader doesn't use CLIPMAKER_YTDLP_PROXY"
+    try:
+        hls.copy_section(formats[0]["url"], start, end, dest, max_bytes)
+    except (FetchError, OSError, subprocess.TimeoutExpired) as exc:
+        return re.sub(r"https?://\S+", "<url>", str(exc))
     return None
 
 
@@ -526,6 +547,7 @@ def section_source(url: str, dest_dir: Path, duration: float | None = None,
     both sides) and returns (local file, its start time in the source). With the link's
     `info` it is copied straight from the extracted URLs when possible (`copy_section`)."""
     dest_dir = Path(dest_dir)
+    config = config or YtdlpConfig.from_env()
 
     def source(clip: dict) -> tuple[Path, float]:
         a = max(0.0, float(clip["start"]) - pad)
@@ -534,6 +556,10 @@ def section_source(url: str, dest_dir: Path, duration: float | None = None,
             b = min(b, float(duration))
         dest = dest_dir / f"{clip['id']}_source.mp4"
         copied = copy_section(info, a, b, dest, config, audio=audio) if info else None
+        if copied is None and is_twitch(info) and not config.proxy:
+            from clipmaker import hls  # yt-dlp's section download would read the VOD to its end
+
+            return hls.fetch_section(info.data["url"], a, b, dest), a
         return copied or (fetch_section(url, a, b, dest, config, info=info), a)
 
     return source
