@@ -12,6 +12,11 @@ Template:
 - How to reverse:
 ```
 
+## D-078: Twitch links: the extractor allowlist names real extractors (2026-12-24)
+- Decision: `platforms.EXTRACTORS` is `youtube, twitch:vod, twitch:clips`. yt-dlp matches `--use-extractors` against full extractor names, so the earlier bare `twitch` matched nothing and **every Twitch link failed** ("No suitable extractor") since D-019. A test now checks each accepted kind of link against yt-dlp's own extractor list, offline.
+- Alternatives considered: `twitch.*` (would also allow channel pages, collections and live streams, which the site refuses anyway).
+- How to reverse: not needed.
+
 ## D-077: Links: one extraction per job, sections by checked stream copy (built, 2026-12-24)
 - Decision: builds the D-074 plan (L1, L2). `platforms.extract` runs yt-dlp once per job (`-J`); captions, audio and the fallback section download reuse the saved info with `--load-info-json` (yt-dlp extracts again by itself when a saved URL fails). The file holds signed URLs: mode 0600, deleted when the job ends. `platforms.copy_section` cuts each clip's section with `ffmpeg -ss … -c copy`.
 - Every copy is checked before use (`section_problem`): both streams present, starting at 0, long enough and, when the job has the audio, the right place to within 40 ms by cross-correlation. Any problem falls back to the old yt-dlp re-encode for that clip.

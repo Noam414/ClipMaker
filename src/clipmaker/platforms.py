@@ -38,7 +38,9 @@ PLATFORM_HOSTS = {
     "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
     "twitch": ("twitch.tv",),
 }
-EXTRACTORS = ("youtube", "twitch")
+# yt-dlp matches these against full extractor names: a bare "twitch" matches none of them, which
+# refused every Twitch link until 2026-12-24 (D-078)
+EXTRACTORS = ("youtube", "twitch:vod", "twitch:clips")
 POT_PLUGIN_MODULE = "yt_dlp_plugins.extractor.getpot_bgutil_http"
 TIMEOUT_S = 30 * 60
 log = logging.getLogger(__name__)

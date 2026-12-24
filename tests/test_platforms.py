@@ -34,7 +34,7 @@ def test_config_from_env_and_args(tmp_path):
     assert "--extractor-args youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416" in joined
     assert f"--cookies {tmp_path / 'copy.txt'}" in joined  # the copy, never the owner's file
     assert "--proxy socks5://p:1080" in joined and "--js-runtimes node" in joined
-    assert "--use-extractors youtube,twitch" in joined
+    assert "--use-extractors youtube,twitch:vod,twitch:clips" in joined
 
 
 def test_defaults_add_nothing_optional():
@@ -354,3 +354,21 @@ def test_probe_reports_the_fallback_clients(monkeypatch):
     report = platforms.probe("https://www.youtube.com/watch?v=x", YtdlpConfig())
     assert report["status"] == "ok" and report["default_clients"] == "bot_check"
     assert report["clients"] == "tv,web_embedded" and report["format_id"] == "301"
+
+
+@pytest.mark.parametrize("url", ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://youtu.be/aqz-KE-bpKQ",
+                                 "https://www.youtube.com/shorts/aqz-KE-bpKQ", "https://www.twitch.tv/videos/2929921638",
+                                 "https://clips.twitch.tv/FaintLightGullWholeWheat",
+                                 "https://www.twitch.tv/twitch/clip/FaintLightGullWholeWheat"])
+def test_every_accepted_link_has_an_allowed_extractor(url):
+    """D-078: the allowlist must name extractors yt-dlp really has (offline: URL patterns only)."""
+    import re
+
+    from yt_dlp.extractor import gen_extractor_classes
+
+    from clipmaker import platforms
+
+    assert platforms.platform_link_ok(url)
+    allowed = [e for e in gen_extractor_classes()
+               if any(re.fullmatch(name, e.IE_NAME, re.I) for name in platforms.EXTRACTORS)]
+    assert any(e.suitable(url) for e in allowed)
