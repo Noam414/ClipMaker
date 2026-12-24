@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-080: Separate download threads for clip sections (L5): measured, not kept (2026-12-24)
+- Decision: sections keep being downloaded inside each clip's planning task. A version with up to 5 downloads at once on threads of their own was built and measured, and dropped under the 3 % rule (D-073).
+- Measured (`long_talk`, captions path, 8 clips, 4.5 s simulated per download, 4 cores, two undisturbed runs each, medians): all clips 66.6 → 65.3 s (−2 %); first MP4 27.0 → 25.5 s, but one pair of the two showed no gain; first preview 14.7 → 14.3 s. Same clips.
+- Why so little: up to 5 clips already download at the same time (4 planning workers + the best clip's), and meanwhile the CPU is busy with the best clip.
+- Worth another look for 1-hour-plus links with 7–15 clips on the real server, where downloads may take longer.
+
 ## D-079: Twitch VOD sections come from our own HLS reader, copied (L3, 2026-12-24)
 - Decision: for `twitch:vod`, `hls.copy_section` downloads only the segments a clip needs and cuts them with a stream copy; the copy is checked against the VOD's audio (D-077). If it fails, `hls.fetch_section` (re-encode) takes over instead of yt-dlp. Twitch clips are plain MP4 files and use the ordinary copy.
 - Why: Twitch's fMP4 timestamps don't match the playlist (62 s off on the measured VOD). ffmpeg's own HLS seek then never finds the place and reads to the end of the VOD, and yt-dlp's `--download-sections` relies on that same seek.
