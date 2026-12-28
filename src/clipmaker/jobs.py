@@ -191,7 +191,8 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
             from clipmaker.links import Link
 
             _set_progress(engine, job_id, "read link", 0.0)
-            link = Link(url, pdir / "download", pdir / "sections", options.get("language"))
+            link = Link(url, pdir / "download", pdir / "sections", options.get("language"),
+                        bool(options.get("thorough")), options.get("refine"))
         elif url and is_hls(url):  # HLS: audio first, then only the clips' segments (D-024)
             from clipmaker import hls
 

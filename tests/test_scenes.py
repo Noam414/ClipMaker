@@ -1,6 +1,10 @@
 import subprocess
 
+import pytest
+
 from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, padded_ranges, parse_scdet
+
+from conftest import FIXTURES
 
 
 def test_parse_scdet_merges_close_hits():
@@ -48,3 +52,23 @@ def test_range_detection_reports_source_times_and_skips_the_rest(tmp_path):
     # spans padded by 2 s: (0.0..4.5) and (6.5..11.0) -> cuts at 3 and 9, not 6
     cuts = detect_scene_cuts_in(video, [(2.0, 2.5), (8.5, 9.0)], duration=12.0)
     assert [round(c) for c in cuts] == [3, 9]
+
+
+@pytest.mark.parametrize("name", ["scene_cuts", "podcast_landscape", "two_speakers", "portrait_short"])
+@pytest.mark.parametrize("whole", [False, True])
+def test_one_decode_gives_the_same_cuts_and_frames(manifest, name, whole):
+    """D-082: `scan_clip` replaces two decodes, so its results must be identical."""
+    import numpy as np
+
+    from clipmaker.media import probe
+    from clipmaker.reframe import sample_frames, scan_clip
+
+    path = FIXTURES / manifest["fixtures"][name]["file"]
+    info = probe(path)
+    start, end = 3.217, min(27.77, info.duration - 0.4)
+    cuts, (times, frames, scale) = scan_clip(path, start, end, info.width, info.height, info.duration, whole)
+    assert cuts == (detect_scene_cuts(path) if whole
+                    else detect_scene_cuts_in(path, [(start, end)], info.duration))
+    want_times, want_frames, want_scale = sample_frames(path, start, end, info.width, info.height)
+    assert (times, scale) == (want_times, want_scale) and frames
+    assert all(np.array_equal(a, b) for a, b in zip(frames, want_frames, strict=True))

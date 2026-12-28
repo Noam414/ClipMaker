@@ -37,6 +37,12 @@ re-checks open items every night and moves resolved ones to the bottom.
 
 ## Resolved
 
+### H-010: Give the nightly agent write access to GitHub again — resolved 2026-12-28
+- **Why:** on 2026-12-28 every push failed with 403, "Permission to Noam414/ClipMaker.git denied to achiyaso": the GitHub account connected to Claude is `achiyaso`, which can only read this repository. Without a push nothing from a night is kept. (A 403 on 2026-12-23 was also solved by reconnecting GitHub.)
+- **Steps:** connect GitHub again at https://claude.ai/connect-github while signed in to GitHub as **Noam414**. Or, if `achiyaso` should do the work, add that account as a collaborator with **Write** access (repository → Settings → Collaborators) and accept the invitation.
+- **Agent check:** `gh api repos/Noam414/ClipMaker -q .permissions.push` prints `true`.
+- **Resolved:** write access works again; the night's commits were pushed and PR #2 opened.
+
 ### H-002: Oracle Cloud free server for the live website (M7, D-013) — resolved 2026-12-20
 - **Done 2026-12-20:** the owner created the server (Oracle Cloud, VM.Standard.A1.Flex with **4 OCPU / 24 GB**, Ubuntu 24.04, pay-as-you-go account using Always Free resources) and ran `deploy/oracle/setup.sh`. Live at **https://130-61-176-207.sslip.io/** (public IP 130.61.176.207). The first real job found a render bug on ffmpeg 7+ (fixed the same day, see the 2026-12-20 log).
 - **Updates:** `cd ~/ClipMaker && git pull && sudo deploy/oracle/setup.sh`. Logs: `sudo docker compose -f deploy/oracle/compose.yml logs -f --tail 100 clipmaker`.

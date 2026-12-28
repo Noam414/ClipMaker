@@ -47,12 +47,53 @@ class Box:
     h: float
 
 
+def sample_size(src_w: int, src_h: int, width: int = ANALYSIS_W) -> tuple[int, int]:
+    """(width, height) of analysis frames: at most `width` wide, even numbers."""
+    scale = min(1.0, width / src_w)
+    return int(round(src_w * scale / 2) * 2), int(round(src_h * scale / 2) * 2)
+
+
+def split_frames(data: bytes, w: int, h: int, start: float, fps: float = SAMPLE_FPS) -> tuple[list[float], list[np.ndarray]]:
+    """(source times, frames) of raw bgr24 `data` sampled at `fps` from `start`."""
+    size = w * h * 3
+    n = len(data) // size
+    return ([start + (i + 0.5) / fps for i in range(n)],
+            [np.frombuffer(data, np.uint8, size, i * size).reshape(h, w, 3) for i in range(n)])
+
+
+def scan_clip(src: Path, start: float, end: float, src_w: int, src_h: int,
+              duration: float | None = None, whole: bool = False) -> tuple[list[float], tuple]:
+    """Scene cuts around [start, end) and its `sample_frames`, from a single decode (D-082).
+
+    The same results as `scenes.detect_scene_cuts_in` (or, with `whole`,
+    `scenes.detect_scene_cuts` on the whole file) plus `sample_frames`, which decode the
+    clip twice."""
+    from clipmaker.scenes import ANALYSIS_DECODE, padded_ranges, parse_scdet, scdet_filter
+
+    ffmpeg = require_tool("ffmpeg")
+    a, b = (0.0, None) if whole else padded_ranges([(start, end)], duration)[0]
+    w, h = sample_size(src_w, src_h)
+    lead = start - a
+    seek = (["-ss", f"{a:.3f}"] if a > 0 else []) + (["-t", f"{b - a:.3f}"] if b is not None else [])
+    graph = (f"[0:v]split[s][f];[s]{scdet_filter()}[scenes];"
+             f"[f]trim=start={lead:.3f}:end={lead + end - start:.3f},setpts=PTS-{lead:.3f}/TB,"
+             f"fps={SAMPLE_FPS},scale={w}:{h}[frames]")
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-nostats", *ANALYSIS_DECODE, *seek, "-i", str(src), "-filter_complex", graph,
+         "-map", "[scenes]", "-f", "null", "-", "-map", "[frames]", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"],
+        capture_output=True)
+    log_text = proc.stderr.decode(errors="replace")
+    if proc.returncode != 0:
+        raise MediaError(f"clip analysis failed: {log_text.strip()[-300:]}")
+    times, frames = split_frames(proc.stdout, w, h, start)
+    return [round(t + a, 3) for t in parse_scdet(log_text)], (times, frames, w / src_w)
+
+
 def sample_frames(src: Path, start: float, end: float, src_w: int, src_h: int,
                   fps: float = SAMPLE_FPS, width: int = ANALYSIS_W) -> tuple[list[float], list[np.ndarray], float]:
     """Return (source times, BGR frames, scale) for [start, end) at `fps`, downscaled to `width`."""
     ffmpeg = require_tool("ffmpeg")
-    scale = min(1.0, width / src_w)
-    w, h = int(round(src_w * scale / 2) * 2), int(round(src_h * scale / 2) * 2)
+    w, h = sample_size(src_w, src_h, width)
     from clipmaker.scenes import ANALYSIS_DECODE
 
     cmd = [ffmpeg, "-v", "error", *ANALYSIS_DECODE, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start:.3f}",
@@ -60,9 +101,7 @@ def sample_frames(src: Path, start: float, end: float, src_w: int, src_h: int,
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         raise MediaError(f"frame sampling failed: {proc.stderr.decode(errors='replace')[-300:]}")
-    n = len(proc.stdout) // (w * h * 3)
-    frames = [np.frombuffer(proc.stdout, np.uint8, w * h * 3, i * w * h * 3).reshape(h, w, 3) for i in range(n)]
-    times = [start + (i + 0.5) / fps for i in range(n)]
+    times, frames = split_frames(proc.stdout, w, h, start, fps)
     return times, frames, w / src_w
 
 
@@ -430,15 +469,17 @@ def needs_detail(frames: list[np.ndarray], detector: FaceDetector | None, src_w:
 
 def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
                  cuts: list[float] = (), detector: FaceDetector | None = None,
-                 layout: str = "single", audio_speakers: bool = True) -> Reframe:
+                 layout: str = "single", audio_speakers: bool = True,
+                 sampled: tuple | None = None) -> Reframe:
     """Follow the subject inside [start, end); `base` is the centred crop window.
 
     `layout="split"`: if two people are found who don't fit one crop, show both in
-    stacked panels (`Reframe.panels`); otherwise the usual single crop."""
+    stacked panels (`Reframe.panels`); otherwise the usual single crop.
+    `sampled`: this range's `sample_frames`, when `scan_clip` already has them."""
     axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
     if not axis:
         return Reframe(base, [(start, 0.0)], "")
-    times, frames, scale = sample_frames(src, start, end, src_w, src_h)
+    times, frames, scale = sampled or sample_frames(src, start, end, src_w, src_h)
     info: dict = {}
     if needs_detail(frames, detector, src_w):
         times, frames, scale = sample_frames(src, start, end, src_w, src_h, width=DETAIL_W)

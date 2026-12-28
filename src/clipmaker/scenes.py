@@ -17,6 +17,10 @@ ANALYSIS_DECODE = ["-skip_loop_filter", "all"]
 _TIME_RE = re.compile(r"lavfi\.scd\.time:\s*([0-9.]+)")
 
 
+def scdet_filter(threshold: float = DEFAULT_THRESHOLD) -> str:
+    return f"scale=320:-2,scdet=threshold={threshold}"
+
+
 def parse_scdet(log: str, min_gap: float = MIN_GAP_S) -> list[float]:
     cuts: list[float] = []
     for m in _TIME_RE.finditer(log):
@@ -43,7 +47,7 @@ def detect_scene_cuts(path: str | Path, threshold: float = DEFAULT_THRESHOLD,
         seek += ["-t", f"{max(0.0, end - offset):.3f}"]
     proc = subprocess.run(
         [ffmpeg, "-hide_banner", "-nostats", *ANALYSIS_DECODE, *seek, "-i", str(path), "-an",
-         "-vf", f"scale=320:-2,scdet=threshold={threshold}", "-f", "null", "-"],
+         "-vf", scdet_filter(threshold), "-f", "null", "-"],
         capture_output=True, text=True,
     )
     if proc.returncode != 0:

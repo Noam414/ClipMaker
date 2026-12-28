@@ -49,7 +49,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
                  on_clip: Callable[[dict], None] | None = None,
                  on_preview: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None,
-                 selection: dict | None = None) -> dict:
+                 selection: dict | None = None, asr_memo=None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
@@ -64,7 +64,9 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
 
     `selection` (D-076, with `video_source` only; `input_path` may be None): a transcript that
     only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
-    then transcribed here: its exact start/end and all its words come from that."""
+    then transcribed here: its exact start/end and all its words come from that.
+
+    `asr_memo` (D-081): `transcribe` results from while the audio was downloading."""
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
@@ -110,7 +112,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
         # inputs over an hour are pre-scanned unless `thorough` (D-045)
         result["transcript"] = run_asr(input_path, language=language,
                                        prescan=False if thorough else None,
-                                       selection_only=selection_only).to_dict()
+                                       selection_only=selection_only, memo=asr_memo).to_dict()
     result["timings"]["transcribe_seconds"] = round(time.perf_counter() - t0, 3) if info_ok else None
     if result["transcript"] and result["transcript"].get("cached"):
         result["timings"]["transcript_cached"] = True
@@ -262,7 +264,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     - Encode: as soon as a clip is planned and refined. Encodes go before plans.
     The best clip runs at normal priority, the rest at a lower one (`BACKGROUND_NICE`,
     `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free."""
-    from clipmaker.reframe import FaceDetector
+    from clipmaker.reframe import FaceDetector, scan_clip
     from clipmaker.refine import ClipRefiner, refine_model, refine_parallelism
     from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
 
@@ -328,10 +330,17 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         if located is not None:
             locate(clip, src, off, vinfo)
             t1 = time.perf_counter()
-        cuts = [round(t + off, 3) for t in detect_scene_cuts(src)] if video_source \
-            else detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
+        sampled = None
+        if opts["reframe"]:  # one decode for the scene cuts and the camera path's frames (D-082)
+            cuts, sampled = scan_clip(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height,
+                                      info.duration, whole=bool(video_source))
+            cuts = [round(t + off, 3) for t in cuts]
+        elif video_source:
+            cuts = [round(t + off, 3) for t in detect_scene_cuts(src)]
+        else:
+            cuts = detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
         t2 = time.perf_counter()
-        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts)
+        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts, sampled)
         spent[clip["id"]] = {"scenes_seconds": round(t2 - t1, 3),
                              "reframe_seconds": round(time.perf_counter() - t2, 3)}
         if video_source:
@@ -524,7 +533,7 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
 
 
 def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], detector,
-              opts: dict) -> tuple:
+              opts: dict, sampled: tuple | None = None) -> tuple:
     """(centred crop, camera plan or None) of a clip; needs its start/end, not its words."""
     from clipmaker.reframe import plan_reframe
     from clipmaker.render import center_crop
@@ -532,7 +541,7 @@ def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], 
     o, _, (out_w, out_h) = clip_options(opts)
     crop = center_crop(vinfo.width, vinfo.height, out_w, out_h)
     plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
-                        [c - off for c in clip_cuts], detector, layout=o["layout"]) if o["reframe"] else None
+                        [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled) if o["reframe"] else None
     return crop, plan
 
 
