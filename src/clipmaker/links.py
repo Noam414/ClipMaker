@@ -14,7 +14,9 @@ from clipmaker import platforms, ytcaptions
 class Link:
     """A platform link being imported; `extract` runs yt-dlp's (~4 s) extraction once."""
 
-    def __init__(self, url: str, download_dir: Path, sections_dir: Path, language: str | None = None):
+    def __init__(self, url: str, download_dir: Path, sections_dir: Path, language: str | None = None,
+                 thorough: bool = False, refine: str | bool | None = None):
+        self.thorough, self.refine = thorough, refine
         self.url, self.language = url, language
         self.download_dir, self.sections_dir = Path(download_dir), Path(sections_dir)
         self.info = platforms.extract(url, self.download_dir)
@@ -34,10 +36,29 @@ class Link:
         """run_pipeline arguments after downloading the audio (every other case)."""
         from clipmaker.media import probe
 
-        source = platforms.fetch_audio(self.url, self.download_dir, info=self.info)
-        return {"input_path": source,
+        early = self._early()
+        try:
+            source = platforms.fetch_audio(self.url, self.download_dir, info=self.info)
+        finally:
+            if early:
+                early.stop()
+        return {"input_path": source, **({"asr_memo": early.memo} if early else {}),
                 "video_source": platforms.section_source(self.url, self.sections_dir, probe(source).duration,
                                                          info=self.info, audio=source)}
+
+    def _early(self):
+        """Transcription alongside the download (D-081), set up like `run_pipeline` will run it."""
+        from clipmaker import early
+        from clipmaker.refine import available, refine_model
+        from clipmaker.transcribe import prescan_wanted
+
+        if not early.enabled():
+            return None
+        worker = early.EarlyTranscriber(
+            self.language, selection_only=bool(refine_model(self.refine) and available()),
+            prescan=prescan_wanted(self.info.data.get("duration") or 0, False if self.thorough else None))
+        worker.start(self.download_dir)
+        return worker
 
     def close(self) -> None:
         """Drop the saved extraction: it holds signed media URLs (and any cookies)."""

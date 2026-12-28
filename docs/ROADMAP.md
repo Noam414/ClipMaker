@@ -40,7 +40,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [x] L3. Twitch the same way: VOD sections copied by our HLS reader in ~3.5 s; Twitch links were refused altogether before (D-078, D-079)
   - [ ] L4. Parallel HLS segments for a section (only if ≥ 3 % on top of L2)
   - [x] L5. All sections start downloading as soon as the clips are chosen: up to 5 already do; separate download threads gave only 2 %, not kept (D-080)
-  - [ ] L6. Transcribe while the audio downloads (same words)
+  - [x] L6. Transcribe while the audio downloads, identical transcript: 7.1 s → 2.2–2.9 s of transcription left after the download of an 11-min talk; over an hour only speech detection runs early, 6.0 → 4.8 s (D-081). Not yet for direct `.m3u8` links
   - [ ] L7. Cache info/audio/transcript by video ID for the retention window
   - [ ] L8. Section codec: H.264 vs AV1/VP9 decode cost on ARM, only if the clip is as good
 - [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**

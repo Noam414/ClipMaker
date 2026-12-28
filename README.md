@@ -78,7 +78,7 @@ less accurate Whisper.
 
 YouTube and Twitch links work too, for videos you own or have the rights to use:
 `clipmaker "https://www.youtube.com/watch?v=…" --rights --out clips`. For YouTube, the video's own captions choose the
-moments when it has them (`CLIPMAKER_YT_CAPTIONS=0` turns that off); otherwise only the audio is downloaded first. Then only each
+moments when it has them (`CLIPMAKER_YT_CAPTIONS=0` turns that off); otherwise only the audio is downloaded first, and transcribed while it downloads. Then only each
 clip's part of the video is downloaded, and every word in a clip comes from ClipMaker's own transcription. `clipmaker platform-check` shows the
 optional anti-bot settings (PO-token provider, cookies, proxy) from `.env.example`; `clipmaker platform-check --probe <link>`
 tests one real link without downloading anything and says whether the server hits YouTube's bot check. `--refine` (or `CLIPMAKER_REFINE=small.en`, after `pip install ".[refine]"`)

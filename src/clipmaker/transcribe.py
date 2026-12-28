@@ -133,6 +133,11 @@ def spread_words(text: str, start: float, end: float) -> list[Word]:
     return words
 
 
+def pcm_args() -> list[str]:
+    """ffmpeg output options for the audio every step works on."""
+    return ["-vn", "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE)]
+
+
 def load_audio(path: str | Path):
     """Mono 16 kHz float32 samples (may exceed [-1, 1] slightly: use `clipped()` before a model).
 
@@ -149,8 +154,7 @@ def load_audio(path: str | Path):
     raw = Path(tmp) / "audio.f32"
     try:
         proc = subprocess.run(
-            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-f", "f32le", "-ac", "1",
-             "-ar", str(SAMPLE_RATE), "-y", str(raw)],
+            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), *pcm_args(), "-y", str(raw)],
             capture_output=True,
         )
         if proc.returncode != 0:
@@ -250,18 +254,34 @@ def active_regions(audio, frame_s: float = GATE_FRAME_S, dbfs: float = GATE_DBFS
 
 
 def vad_chunks(audio, vad_model: Path, max_chunk_s: float = 20.0,
-               workers: int | None = None) -> list[tuple[float, object]]:
+               workers: int | None = None, memo=None) -> list[tuple[float, object]]:
     """Speech runs as (start seconds, samples), in order. The samples are views into `audio`,
     not copies (D-042). Near-silent stretches are skipped and the rest goes through VAD in
     blocks on parallel threads (D-044; sherpa-onnx releases the GIL while it runs)."""
     regions = active_regions(audio)
     workers = max(1, min(workers or _threads(), len(regions) or 1))
     if workers == 1:
-        parts = [_vad_region(audio, a, b, vad_model, max_chunk_s) for a, b in regions]
+        parts = [region_chunks(audio, a, b, memo, vad_model, max_chunk_s) for a, b in regions]
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            parts = list(pool.map(lambda r: _vad_region(audio, r[0], r[1], vad_model, max_chunk_s), regions))
+            parts = list(pool.map(lambda r: region_chunks(audio, r[0], r[1], memo, vad_model, max_chunk_s), regions))
     return [c for part in parts for c in part]
+
+
+def region_chunks(audio, lo: int, hi: int, memo=None, vad_model: Path | None = None,
+                  max_chunk_s: float = 20.0) -> list[tuple[float, object]]:
+    """`_vad_region`, or its result remembered in `memo` (`early.Memo`) for the same samples."""
+    from clipmaker import models
+
+    def run() -> list[tuple[float, object]]:
+        return _vad_region(audio, lo, hi, vad_model or models.silero_vad(), max_chunk_s)
+
+    if memo is None:
+        return run()
+    # remembered as positions, so the chunks are always views into the caller's `audio`
+    spans = memo.run(("vad", lo, max_chunk_s), audio[lo:hi],
+                     lambda: [(round(start * SAMPLE_RATE), len(samples)) for start, samples in run()])
+    return [(start / SAMPLE_RATE, audio[start:start + n]) for start, n in spans]
 
 
 def _vad_region(audio, lo: int, hi: int, vad_model: Path, max_chunk_s: float) -> list[tuple[float, object]]:
@@ -464,6 +484,36 @@ def detect_language(samples, whisper_model: str = "base") -> str:
     return lid.compute(stream) or ""
 
 
+def default_whisper() -> str:
+    return os.environ.get("CLIPMAKER_WHISPER_MODEL", "base")
+
+
+def remembered_language(chunks, whisper_model: str, memo=None) -> str:
+    """`detect_language` on the first speech, or its result remembered in `memo`."""
+    sample = speech_sample(chunks)
+    if memo is None:
+        return detect_language(sample, whisper_model)
+    return memo.run(("language", whisper_model), sample, lambda: detect_language(sample, whisper_model))
+
+
+def decode_chunk(rec, chunk, engine: str, language: str | None, memo=None) -> tuple[str, list[Word] | None]:
+    """(text, words) of one VAD chunk; words only from engines with real token times."""
+    start, samples = chunk
+
+    def run() -> tuple[str, list[Word] | None]:
+        if hasattr(rec, "is_ready"):  # streaming transducer (zipformer-he): real token times
+            return decode_transducer(rec, clipped(samples), start)
+        stream = rec.create_stream()
+        raise_token_limits(stream)
+        stream.accept_waveform(SAMPLE_RATE, clipped(samples))
+        rec.decode_stream(stream)
+        return stream.result.text.strip(), None
+
+    if memo is None:
+        return run()
+    return memo.run(("decode", engine, language, start), samples, run)
+
+
 def _recognizer(engine: str, language: str | None, threads: int | None = None):
     """(sherpa-onnx recognizer, model label) for `engine` ("whisper-<size>", "moonshine-<size>"
     or "zipformer-he")."""
@@ -525,15 +575,16 @@ def choose_engine(language: str | None, whisper_model: str, selection_only: bool
 
 
 def transcribe(path: str | Path, language: str | None = None, model: str | None = None,
-               prescan: bool | None = None, selection_only: bool = False) -> Transcript:
+               prescan: bool | None = None, selection_only: bool = False, memo=None) -> Transcript:
     """`model` forces a Whisper size for every language (as before D-016); otherwise English
     uses `CLIPMAKER_EN_ENGINE` and other languages Whisper `CLIPMAKER_WHISPER_MODEL`.
     Without `language`, the language is identified from the first 30 s of speech.
     `prescan` (None = automatic, see `prescan_wanted`) transcribes only the best ~40 % of a
-    long input's speech (D-045). `selection_only`: see `english_engine`."""
+    long input's speech (D-045). `selection_only`: see `english_engine`. `memo`: results from
+    `early.EarlyTranscriber`; they save work and never change the transcript (D-081)."""
     from clipmaker import transcript_cache
 
-    whisper_model = model or os.environ.get("CLIPMAKER_WHISPER_MODEL", "base")
+    whisper_model = model or default_whisper()
     audio = load_audio(path)
     scan = prescan_wanted(len(audio) / SAMPLE_RATE, prescan)
     key = transcript_cache.cache_key(audio, {"language": language, "model": model,
@@ -545,18 +596,19 @@ def transcribe(path: str | Path, language: str | None = None, model: str | None 
     hit = transcript_cache.load(key)
     if hit is not None:
         return Transcript.from_dict(hit, cached=True)
-    result = _transcribe_audio(audio, language, model, whisper_model, scan, selection_only)
+    result = _transcribe_audio(audio, language, model, whisper_model, scan, selection_only,
+                               **({"memo": memo} if memo else {}))
     transcript_cache.save(key, {k: v for k, v in result.to_dict().items() if k != "text"})
     return result
 
 
 def _transcribe_audio(audio, language: str | None, model: str | None, whisper_model: str,
-                      scan: bool = False, selection_only: bool = False) -> Transcript:
+                      scan: bool = False, selection_only: bool = False, memo=None) -> Transcript:
     from clipmaker import models
 
-    chunks = drop_blips(vad_chunks(audio, models.silero_vad()))
+    chunks = drop_blips(vad_chunks(audio, models.silero_vad(), memo=memo))
     if language is None and chunks:
-        language = detect_language(speech_sample(chunks), whisper_model) or None
+        language = remembered_language(chunks, whisper_model, memo) or None
     scan_info = None
     if scan:
         chunks, scan_info = prescan(chunks)
@@ -568,19 +620,16 @@ def _transcribe_audio(audio, language: str | None, model: str | None, whisper_mo
     recognizers = queue.SimpleQueue()
     label = ""
     for _ in range(workers):
-        rec, label = _recognizer(engine, language, threads)
+        spec = (engine, language, threads)
+        rec, label = memo.recognizer(*spec, load=lambda: _recognizer(*spec)) if memo else _recognizer(*spec)
         recognizers.put(rec)
+    if memo:
+        memo.drop_recognizers()  # any it loaded beyond these
 
     def decode(chunk) -> tuple[str, list[Word] | None]:
         rec = recognizers.get()
         try:
-            if hasattr(rec, "is_ready"):  # streaming transducer (zipformer-he): real token times
-                return decode_transducer(rec, clipped(chunk[1]), chunk[0])
-            stream = rec.create_stream()
-            raise_token_limits(stream)
-            stream.accept_waveform(SAMPLE_RATE, clipped(chunk[1]))
-            rec.decode_stream(stream)
-            return stream.result.text.strip(), None
+            return decode_chunk(rec, chunk, engine, language, memo)
         finally:
             recognizers.put(rec)
 

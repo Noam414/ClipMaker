@@ -12,6 +12,14 @@ Template:
 - How to reverse:
 ```
 
+## D-081: Transcription starts while a link's audio downloads (L6, 2026-12-28)
+- Decision: `early.EarlyTranscriber` reads yt-dlp's growing `audio.*.part` through an ffmpeg pipe and runs the normal steps (voice detection, language detection, recognition) on the parts of the audio that can't change any more. Results are remembered under a hash of the exact samples. `transcribe` then runs unchanged on the finished file and skips any step whose samples have a remembered result.
+- Why this way: the transcript is identical by construction. A wrong guess, a restarted download or a file that can't be read from a pipe is only a miss and costs the head start, never the job.
+- Alternatives considered: transcribing the stream itself and keeping that result (saves a decode, but a remux or a retried download could shift or change the audio unnoticed).
+- Measured (4 cores, 11-min `long_talk`, `moonshine-tiny`, one run each, transcription time left after a simulated download): 5 s download 7.15 → 2.85 s; 12 s download 7.11 → 2.19 s; pre-scanned 6.0 → 4.8 s. Through yt-dlp itself (local HLS server, TS and fMP4, 1 MB/s): 1.7 and 2.5 s left, same transcript. Not measured on a real Twitch VOD or on the ARM server.
+- Limits: inputs over an hour are pre-scanned, and which speech is transcribed is only known at the end, so only voice and language detection run early. YouTube links with captions don't use this path at all. Direct `.m3u8` links (`hls.fetch_audio`) don't use it yet. Off on Windows, where yt-dlp couldn't rename a file we hold open. Repeating a video whose transcript is cached wastes some CPU during its download.
+- How to reverse: `CLIPMAKER_EARLY_ASR=0`, or don't start it in `links.Link._early`.
+
 ## D-080: Separate download threads for clip sections (L5): measured, not kept (2026-12-24)
 - Decision: sections keep being downloaded inside each clip's planning task. A version with up to 5 downloads at once on threads of their own was built and measured, and dropped under the 3 % rule (D-073).
 - Measured (`long_talk`, captions path, 8 clips, 4.5 s simulated per download, 4 cores, two undisturbed runs each, medians): all clips 66.6 → 65.3 s (−2 %); first MP4 27.0 → 25.5 s, but one pair of the two showed no gain; first preview 14.7 → 14.3 s. Same clips.

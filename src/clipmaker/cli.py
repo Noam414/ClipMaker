@@ -257,7 +257,8 @@ def _process(argv: list[str]) -> int:
         from clipmaker.links import Link
 
         try:  # only the selected clips' video is downloaded (M5.5)
-            link = Link(source, Path(args.out) / "source", Path(args.out) / "source" / "sections", args.language)
+            link = Link(source, Path(args.out) / "source", Path(args.out) / "source" / "sections", args.language,
+                        args.thorough, args.refine)
         except FetchError as exc:
             print(f"clipmaker: {exc}", file=sys.stderr)
             return 2

@@ -49,7 +49,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
                  on_clip: Callable[[dict], None] | None = None,
                  on_preview: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None,
-                 selection: dict | None = None) -> dict:
+                 selection: dict | None = None, asr_memo=None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
@@ -64,7 +64,9 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
 
     `selection` (D-076, with `video_source` only; `input_path` may be None): a transcript that
     only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
-    then transcribed here: its exact start/end and all its words come from that."""
+    then transcribed here: its exact start/end and all its words come from that.
+
+    `asr_memo` (D-081): `transcribe` results from while the audio was downloading."""
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
@@ -110,7 +112,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
         # inputs over an hour are pre-scanned unless `thorough` (D-045)
         result["transcript"] = run_asr(input_path, language=language,
                                        prescan=False if thorough else None,
-                                       selection_only=selection_only).to_dict()
+                                       selection_only=selection_only, memo=asr_memo).to_dict()
     result["timings"]["transcribe_seconds"] = round(time.perf_counter() - t0, 3) if info_ok else None
     if result["transcript"] and result["transcript"].get("cached"):
         result["timings"]["transcript_cached"] = True
