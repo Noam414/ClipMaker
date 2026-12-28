@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from clipmaker import platforms
 from clipmaker.fetch import FetchError
 from clipmaker.platforms import (YtdlpConfig, diagnose, fetch_audio, friendly_error, platform_of,
                                  stderr_digest,
@@ -372,3 +373,63 @@ def test_every_accepted_link_has_an_allowed_extractor(url):
     allowed = [e for e in gen_extractor_classes()
                if any(re.fullmatch(name, e.IE_NAME, re.I) for name in platforms.EXTRACTORS)]
     assert any(e.suitable(url) for e in allowed)
+
+
+SERVICE = "http://me__sessid.{session}:pw@gw.example:823"
+
+
+def test_only_youtube_goes_through_the_proxy_with_one_session_per_link():
+    cfg = YtdlpConfig.from_env({"CLIPMAKER_YTDLP_PROXY": SERVICE})
+    first, second = (cfg.for_link("https://youtu.be/aqz-KE-bpKQ") for _ in range(2))
+    assert "{session}" not in first.proxy and first.proxy != second.proxy
+    assert first.new_session().proxy not in (first.proxy, second.proxy) and first.rotating
+    assert cfg.for_link("https://www.twitch.tv/videos/1").proxy is None
+    fixed = YtdlpConfig(proxy="http://p:1").for_link("https://youtu.be/aqz-KE-bpKQ")
+    assert fixed.proxy == "http://p:1" and not fixed.rotating
+
+
+def _proxy_of(cmd):
+    return cmd[cmd.index("--proxy") + 1]
+
+
+def test_a_blocked_proxy_address_is_replaced_and_the_good_one_kept(monkeypatch, tmp_path):
+    """The media URLs are bound to the address that extracted them, so audio and sections
+    must leave from the same one."""
+    seen = []
+
+    def run(cmd, **k):
+        seen.append(cmd)
+        ok = len({_proxy_of(c) for c in seen}) == 3  # the third address works
+        return subprocess.CompletedProcess(cmd, 0 if ok else 1, '{"id": "x", "duration": 9}' if ok else "",
+                                           "" if ok else "ERROR: Sign in to confirm you're not a bot")
+
+    monkeypatch.setattr(platforms.subprocess, "run", run)
+    monkeypatch.setenv("CLIPMAKER_YTDLP_PROXY", SERVICE)
+    info = platforms.extract("https://youtu.be/aqz-KE-bpKQ", tmp_path)
+    good = _proxy_of(seen[-1])
+    assert len({_proxy_of(c) for c in seen}) == 3 and info.config.proxy == good
+    copied = []
+    monkeypatch.setattr(platforms, "_copy_formats", lambda i: [{"url": "https://m/x", "protocol": "https"}])
+    monkeypatch.setattr(platforms, "_copy_range", lambda f, a, b, d, cfg, m: copied.append(cfg.proxy))
+    monkeypatch.setattr(platforms, "section_problem", lambda *a: None)
+    platforms.section_source("https://youtu.be/aqz-KE-bpKQ", tmp_path, info=info)({"id": "c", "start": 1, "end": 5})
+    with pytest.raises(FetchError):
+        monkeypatch.setattr(platforms.subprocess, "run", lambda cmd, **k: seen.append(cmd) or
+                            subprocess.CompletedProcess(cmd, 1, "", "ERROR: x"))
+        fetch_audio("https://youtu.be/aqz-KE-bpKQ", tmp_path, info=info)
+    assert copied == [good] and _proxy_of(seen[-1]) == good
+
+
+def test_all_addresses_blocked_gives_up_without_waiting(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(platforms.subprocess, "run", lambda cmd, **k: seen.append(_proxy_of(cmd)) or
+                        subprocess.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you're not a bot"))
+    monkeypatch.setattr("time.sleep", lambda s: pytest.fail("no pauses between addresses"))
+    monkeypatch.setenv("CLIPMAKER_YTDLP_PROXY", SERVICE)
+    with pytest.raises(FetchError, match="bot"):
+        platforms.extract("https://youtu.be/aqz-KE-bpKQ", tmp_path)
+    assert len(set(seen)) == platforms.PROXY_SESSIONS
+
+
+def test_proxy_password_never_reaches_the_log():
+    assert "secret" not in stderr_digest("ERROR: can't reach http://me:secret@gw.example:823 now")

@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-085: YouTube through a residential proxy, one address per link; clip-download sites rejected (2026-12-28)
+- Context: YouTube blocks the live server completely (H-007). The owner suggested using a site that downloads parts of YouTube videos.
+- Looked at (2026-12-28, prices from the services' own live listings): `lurkapi/youtube-video-clipper` on Apify: its README says $0.044 for a 60-s 1080p clip, but the price in force since 2026-06-22 is $0.30 per clip *second* ($18 a minute). `fractalai/youtube-video-clipper`: $1.50 per 1080p clip plus $0.09 per run. `nodexagent/youtube-video-cut-and-download`: all 43 runs of the last 30 days failed. Free sites: cobalt's docs say its hosted API isn't meant for other projects without permission and is protected against bots; others weren't checked one by one.
+- Decision: no such site. The same idea, letting an unblocked address do the download, is what a residential proxy does, for about $1-10 per GB (DataImpulse: $1/GB, $5 minimum, traffic doesn't expire). `CLIPMAKER_YTDLP_PROXY` existed already. New: it is used for YouTube only (Twitch isn't blocked, and the traffic is paid); `{session}` in it becomes a random ID per link, because YouTube's media URLs only work from the address that extracted them; a blocked address is swapped for another, up to 4 per link, without pauses; user names and passwords in proxy URLs are masked in yt-dlp's logged output.
+- Not tested yet: a real proxy service (nothing was bought).
+- How to reverse: unset `CLIPMAKER_YTDLP_PROXY`.
+
 ## D-084: The virtual camera stands still and moves like an editor's (2026-12-28, owner request)
 - Decision: `reframe.camera_keys` holds the frame while the subject stays within 12 % of the crop width of its centre. After 0.5 s outside it, one eased move of 0.35-0.6 s, or a cut when the way is over 35 % of the crop. If a shot would need more than one move per 2.5 s, the subject is walking and the old smooth path is used for that shot. A subject about to leave the crop moves the camera at once.
 - Idea from the owner's old project (OLD_PROJECT_LESSONS.md, item 8); written anew for our 4 fps samples and keyframes.
