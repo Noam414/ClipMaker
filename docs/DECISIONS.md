@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-082: One decode per clip for scene cuts and face sampling (speed item 2, 2026-12-28)
+- Decision: `reframe.scan_clip` runs one ffmpeg with `split`: one branch finds scene cuts, the other makes the frames the camera path is built from. Before, each decoded the same 1080p range.
+- Quality check: the cuts and the raw frames are identical (a test compares every frame on four fixtures, clip ranges and whole files). On `long_talk` all 5 clips keep the same start, text and crop path.
+- Measured (`long_talk`, 4 cores, same VM, alternating runs; new: 3 runs, median; old: 2 runs, mean): first preview 11.3 → 10.2 s, all clips 38.1 → 35.7 s (−6 %). First MP4 unchanged within noise (19.2 / 19.0 s). The analysis alone: 7.8 → 4.9 s over five fixtures.
+- Not covered: the second, sharper sampling for wide sources with tiny faces (D-066) still decodes again, and so does re-rendering an edited clip.
+- How to reverse: call `detect_scene_cuts_in` in `render_clips`' `plan` and pass no `sampled`.
+
 ## D-081: Transcription starts while a link's audio downloads (L6, 2026-12-28)
 - Decision: `early.EarlyTranscriber` reads yt-dlp's growing `audio.*.part` through an ffmpeg pipe and runs the normal steps (voice detection, language detection, recognition) on the parts of the audio that can't change any more. Results are remembered under a hash of the exact samples. `transcribe` then runs unchanged on the finished file and skips any step whose samples have a remembered result.
 - Why this way: the transcript is identical by construction. A wrong guess, a restarted download or a file that can't be read from a pipe is only a miss and costs the head start, never the job.

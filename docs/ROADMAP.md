@@ -45,7 +45,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [ ] L8. Section codec: H.264 vs AV1/VP9 decode cost on ARM, only if the clip is as good
 - [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**
   - [ ] 1. The MP4 a user clicks Download/Post on goes first
-  - [ ] 2. Decode each clip once for scene detection + face sampling (~2.7 core-s per clip)
+  - [x] 2. Decode each clip once for scene detection + face sampling: identical cuts, frames and crop paths; first preview 11.3 → 10.2 s, all clips 38.1 → 35.7 s on long_talk (D-082)
   - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
   - [ ] 4. libass startup: fontconfig that sees only our fonts
   - [ ] 5. Refine all clips in one batch (faster-whisper `BatchedInferencePipeline`)

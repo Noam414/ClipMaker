@@ -5,6 +5,11 @@ re-checks open items every night and moves resolved ones to the bottom.
 
 ## Open
 
+### H-010: Give the nightly agent write access to GitHub again (blocks everything)
+- **Why:** on 2026-12-28 every push failed with 403, "Permission to Noam414/ClipMaker.git denied to achiyaso": the GitHub account connected to Claude is `achiyaso`, which can only read this repository. Without a push nothing from a night is kept. (A 403 on 2026-12-23 was also solved by reconnecting GitHub.)
+- **Steps:** connect GitHub again at https://claude.ai/connect-github while signed in to GitHub as **Noam414**. Or, if `achiyaso` should do the work, add that account as a collaborator with **Write** access (repository → Settings → Collaborators) and accept the invitation.
+- **Agent check:** `gh api repos/Noam414/ClipMaker -q .permissions.push` prints `true`.
+
 ### H-003: (Optional) A short Hebrew speech recording for the eval
 - **Why:** the Hebrew test video is voiced by espeak-ng, which pronounces Hebrew so poorly that no speech model can transcribe it (WER ~0.97), so Hebrew transcription quality can't be measured.
 - **Steps:** record yourself (or use audio you own the rights to) reading 4–6 Hebrew sentences, about 20–40 s. Commit it as `tests/fixtures/audio/hebrew_owner.m4a` (under ~2 MB) with the exact text in `tests/fixtures/audio/hebrew_owner.txt`, one sentence per line. The agent will turn it into a fixture with ground truth.
