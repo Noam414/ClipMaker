@@ -178,10 +178,14 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
     `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
     `overlays` (colour emoji) are drawn last, on the output timeline.
+    The sound is brought to an even loudness (`loudness.py`).
     `size` is the output (width, height); `crop` must have the same aspect ratio.
     """
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
+    from clipmaker.loudness import gain_filter
+
+    loudness = gain_filter(src, start, ranges or [[start, end]])
     if ranges and len(ranges) > 1:
         look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps, size=size)
         n = len(ranges)
@@ -194,16 +198,19 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
             labels.append(f"[v{i}][a{i}]")
         vlabel = "base" if overlays else "vout"
         graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[{vlabel}]"
+        if loudness:
+            graph += f";[ca]{loudness}[aout]"
         if overlays:
             graph += ";" + overlay_graph("base", overlays)
-        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[ca]"]
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[aout]" if loudness else "[ca]"]
     elif overlays:
         look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels, size=size)
         graph = f"[0:v]{look}[base];" + overlay_graph("base", overlays)
-        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?"]
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", *(["-af", loudness] if loudness else [])]
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
-                                                panels=panels, size=size)]
+                                                panels=panels, size=size),
+                       *(["-af", loudness] if loudness else [])]
     images = overlay_inputs(overlays or [], fps)
     cmd = [
         ffmpeg, "-v", "error", "-y",

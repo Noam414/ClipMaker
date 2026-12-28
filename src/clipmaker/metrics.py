@@ -17,6 +17,8 @@ import unicodedata
 from bisect import bisect_left
 from pathlib import Path
 
+from clipmaker.loudness import TARGET_LUFS, measure
+
 BOUNDARY_TOL = 0.5
 SCENE_TOL = 0.2
 MIN_CLIP_S, MAX_CLIP_S = 5.0, 90.0
@@ -161,6 +163,17 @@ def face_inside_rate(clips: list[dict], face_track: list[list[float]] | None,
             inside += (cx - fw / 2 >= x - 1 and cx + fw / 2 <= x + w + 1
                        and cy - fh / 2 >= y - 1 and cy + fh / 2 <= y + h + 1)
     return inside / total if total else None
+
+
+def camera_still_share(clips: list[dict]) -> float | None:
+    """Share of the clips' time in which the crop doesn't move (D-084)."""
+    still = total = 0.0
+    for c in clips:
+        rows = c.get("crop_track") or []
+        for a, b in zip(rows, rows[1:]):
+            total += b[0] - a[0]
+            still += (b[0] - a[0]) * (abs(b[1] - a[1]) + abs(b[2] - a[2]) <= 1)
+    return round(still / total, 4) if total else None
 
 
 def split_faces_rate(clips: list[dict], faces: list[list[float]] | None,
@@ -332,6 +345,7 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
     metrics["hook_start_rate"] = hook_start_rate(clips, segments)
     metrics["dead_air_remaining_s"] = dead_air_remaining(clips, gt.get("dead_air") or [])
     metrics["face_inside_rate"] = face_inside_rate(clips, gt.get("face_track"), gt.get("face_box_size"))
+    metrics["camera_still_share"] = camera_still_share(clips)
     p, r = scene_cut_pr(result.get("scene_cuts"), gt.get("scene_cuts") or [])
     metrics["scene_cut_precision"], metrics["scene_cut_recall"] = p, r
 
@@ -343,9 +357,14 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
         elif c.get("file"):
             path = out_dir / c["file"]
             rep.update(check_output(path, (c.get("width", 1080), c.get("height", 1920))))
+            if path.is_file():
+                rep["lufs"] = measure(path, 0.0, [[0.0, c.get("output_duration") or 600.0]])
             if frames_dir is not None and path.is_file():
                 contact_sheet(path, frames_dir / (Path(c["file"]).stem + ".png"))
         clip_reports.append(rep)
+    levels = [rep["lufs"] for rep in clip_reports if rep.get("lufs") is not None]
+    if levels:  # how far the worst clip is from the target
+        metrics["loudness_error_db"] = round(max(abs(v - TARGET_LUFS) for v in levels), 2)
     checked = [c for c in clip_reports if "valid" in c]
     if checked:
         metrics["valid_output_rate"] = sum(c["valid"] for c in checked) / len(checked)
@@ -359,7 +378,7 @@ def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
             "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
             "split_faces_inside_rate", "aspect_valid_rate", "aspect_face_inside_rate",
-            "clip_caption_wer"]
+            "clip_caption_wer", "camera_still_share", "loudness_error_db"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),
                      "errors": sum(1 for r in per_fixture.values() if r.get("error"))}

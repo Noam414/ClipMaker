@@ -12,6 +12,18 @@ Template:
 - How to reverse:
 ```
 
+## D-084: The virtual camera stands still and moves like an editor's (2026-12-28, owner request)
+- Decision: `reframe.camera_keys` holds the frame while the subject stays within 12 % of the crop width of its centre. After 0.5 s outside it, one eased move of 0.35-0.6 s, or a cut when the way is over 35 % of the crop. If a shot would need more than one move per 2.5 s, the subject is walking and the old smooth path is used for that shot. A subject about to leave the crop moves the camera at once.
+- Idea from the owner's old project (OLD_PROJECT_LESSONS.md, item 8); written anew for our 4 fps samples and keyframes.
+- Measured: share of clip time with a standing camera: podcast 0.06 → 0.38, Hebrew talk 0.04 → 0.87, quiet speakers 0.52 → 1.0; `wide_shot` unchanged (0.02: its face never stops moving). `face_inside_rate` unchanged on every fixture (0.993 on average). New metric `camera_still_share`.
+- How to reverse: `CLIPMAKER_CAMERA=follow`.
+
+## D-083: Every clip at -14 LUFS with one constant gain and a limiter (2026-12-28, owner request)
+- Decision: `loudness.py` measures the kept audio of a clip (EBU R128, 0.1-0.3 s for a 30-s range), and the render applies one gain (at most +20 dB) and a limiter at -1.5 dB. Edited clips get it too. The in-page preview still plays the source's own level.
+- Alternatives considered: one-pass `loudnorm` as in the old project (moves the level during the clip); two-pass `loudnorm` (can fall back to the same dynamic mode).
+- Measured: the worst clip per fixture was 5.9-7.7 dB from the target, now 1.2-2.7 dB (all on the quiet side: the limiter holds back espeak's sharp peaks). New metric `loudness_error_db`.
+- How to reverse: `CLIPMAKER_LOUDNESS=off`.
+
 ## D-082: One decode per clip for scene cuts and face sampling (speed item 2, 2026-12-28)
 - Decision: `reframe.scan_clip` runs one ffmpeg with `split`: one branch finds scene cuts, the other makes the frames the camera path is built from. Before, each decoded the same 1080p range.
 - Quality check: the cuts and the raw frames are identical (a test compares every frame on four fixtures, clip ranges and whole files). On `long_talk` all 5 clips keep the same start, text and crop path.

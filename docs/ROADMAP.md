@@ -64,8 +64,8 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] LLM picks clips from the whole transcript, with first/last-word quote matching (needs a key, H-004)
 - [ ] Twitch viewer clips as a ranking signal (needs a free Twitch developer app)
 - [ ] Gaming split layout: facecam on top, game below
-- [ ] Even loudness on every clip (`loudnorm`, -14 LUFS), measured before and after
-- [ ] Camera like an editor: locked frame, short eased moves, cuts instead of long pans (compare `face_inside_rate`)
+- [x] Even loudness on every clip: about 7 dB too quiet before, within 1-3 dB of -14 LUFS now (D-083)
+- [x] Camera like an editor: stands still, short eased moves, cuts instead of long pans; same `face_inside_rate` (D-084)
 - [ ] Clip length choice in the web app
 - [ ] Score breakdown and the reason a clip was picked, on its card
 - [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
