@@ -58,6 +58,14 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] (Refine and scene detection are off the critical path since D-070.) Re-measure T_first for 10/30/60-min Hebrew and English videos on the server
 
+## Lessons from the owner's old project (owner request 2026-12-28; see OLD_PROJECT_LESSONS.md)
+- [ ] YouTube access from the server (H-007): every client is blocked there since 2026-12-28; waits for the owner's choice of route
+- [ ] Hype curve from YouTube live-chat replay + loudness: picks the pre-scan windows and adds to the ranking
+- [ ] LLM picks clips from the whole transcript, with first/last-word quote matching (needs a key, H-004)
+- [ ] Twitch viewer clips as a ranking signal (needs a free Twitch developer app)
+- [ ] Gaming split layout: facecam on top, game below
+- [ ] (Owner decision: audio leaves the server) Groq Whisper as an optional engine
+
 ## M0: Foundation
 - [x] Choose the stack (backend, frontend, job queue, database) and record it in `DECISIONS.md`
 - [x] Project skeleton, dependency files, `.env.example`, a one-command local run that works on Windows
