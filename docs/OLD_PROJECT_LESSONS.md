@@ -28,6 +28,28 @@ Times written in its own notes: 3.2 h Twitch VOD, 2 clips in 4.4 min; a 3.9 h st
 | 5 | Split layout for gaming: facecam on top, game below | ClipMaker splits only two speakers | nothing |
 | 6 | Sound effects, music, bleeping | optional polish | licensed assets |
 
+## Second pass: editing and details (the whole zip, same day)
+| # | Item | How the old project does it | ClipMaker today |
+|---|---|---|---|
+| 7 | Even loudness | `loudnorm=I=-14:TP=-1.5:LRA=11` on every clip | none: a quiet source gives a quiet clip |
+| 8 | Camera like an editor | locked frame; moves only after the subject is > 12 % of the crop width off centre for 0.3 s; 0.35-0.6 s eased move; a hard cut instead of a pan above 35 %; 1.5 s hold per speaker | continuous smoothed following |
+| 9 | Facecam detection details | small static face off centre; overlay border found as a persistent edge; the layout is remembered for the stream, and earlier clips are framed again once found | none |
+| 10 | Post text | description (≤ 150 characters) and 3-5 hashtags per clip in the clip's language, Copy button (LLM) | none |
+| 11 | Explained score | Hook, Flow, Value, Trend, Crowd shown apart, plus the reason the clip was picked | one score |
+| 12 | Profanity (EN + HE) | masks the caption and mutes or bleeps the word from the same detection | none |
+| 13 | Clip length choice | 15-30, 30-70, 60-90, 90-180 s | fixed 15-60 s |
+| 14 | Pre-scan windows start early | ~65 % of each 150 s window lies before the peak, since a reaction follows its cause; a quarter of the budget is spread evenly | fixed 120 s windows |
+| 15 | Cross-dissolves count as shot changes | compares frames half a second apart | hard cuts only |
+| 16 | Blurred background layout | 16:9 picture over a blurred copy, for screens and slides | crop only |
+| 17 | LLM falls back between providers | repair retry, then the next provider; daily budgets; long transcripts cut to fit | one provider |
+
+Its strongest speed number: Groq transcribed 22.5 min of audio (9 windows of a 92-min stream) in ~10 s.
+This may be the "few seconds" the owner remembers; whole jobs took minutes.
+
+Not worth copying: Demucs voice isolation (slow on CPU, and switched off in its own code), Celery + Redis,
+clips rendered one at a time, MediaPipe FaceMesh in place of our voice + mouth speaker detection.
+Its word lists for profanity need care: they flag ordinary insults such as "אידיוט".
+
 ClipMaker is already ahead on: exact captions per clip, preview before the MP4, clips in parallel, one
 extraction per link, copied sections, one failed clip not failing the job.
 

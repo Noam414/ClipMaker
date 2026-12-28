@@ -64,6 +64,13 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] LLM picks clips from the whole transcript, with first/last-word quote matching (needs a key, H-004)
 - [ ] Twitch viewer clips as a ranking signal (needs a free Twitch developer app)
 - [ ] Gaming split layout: facecam on top, game below
+- [ ] Even loudness on every clip (`loudnorm`, -14 LUFS), measured before and after
+- [ ] Camera like an editor: locked frame, short eased moves, cuts instead of long pans (compare `face_inside_rate`)
+- [ ] Clip length choice in the web app
+- [ ] Score breakdown and the reason a clip was picked, on its card
+- [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
+- [ ] Profanity: masked captions and muted audio, EN + HE, off by default
+- [ ] Blurred-background layout for screens and slides
 - [ ] (Owner decision: audio leaves the server) Groq Whisper as an optional engine
 
 ## M0: Foundation
