@@ -90,6 +90,21 @@ def check_upload_length(source: Path) -> None:
                          f"{limit:g} minutes. Trim it or upload a shorter part.")
 
 
+def want_clip(engine: Engine, job_id: int, key: str) -> None:
+    """The user waits for this clip's file: the running job makes it next (D-087)."""
+    with session_factory(engine)() as s:
+        job = s.get(Job, job_id)
+        keys = list((job.options or {}).get("wanted") or [])
+        if key not in keys:
+            job.options = {**(job.options or {}), "wanted": [*keys, key]}
+            s.commit()
+
+
+def wanted_clips(engine: Engine, job_id: int) -> list[str]:
+    with session_factory(engine)() as s:
+        return list((s.scalar(select(Job.options).where(Job.id == job_id)) or {}).get("wanted") or [])
+
+
 def is_edit_job(job: Job) -> bool:
     return bool((job.options or {}).get("edit"))
 
@@ -184,6 +199,7 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
     try:
         url = options.pop("source_url", None)
         options.pop("rights_confirmed", None)  # recorded on the job; not a pipeline option
+        options.pop("wanted", None)  # read live by `wanted_clips`, since it changes while the job runs
         from clipmaker.hls import is_hls
         from clipmaker.platforms import platform_of
 
@@ -211,7 +227,8 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
         def run(args: dict) -> dict:
             return runner(args.pop("input_path"), out_dir,
                           progress=lambda st, f: _set_progress(engine, job_id, st, f),
-                          on_clip=store_clip, on_preview=store_clip, **options, **args)
+                          on_clip=store_clip, on_preview=store_clip,
+                          wanted=lambda: wanted_clips(engine, job_id), **options, **args)
 
         def can_retry() -> bool:  # nothing finished yet: forget the previews and start over
             with Session() as s:

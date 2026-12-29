@@ -25,7 +25,7 @@ from clipmaker.brand import (FONT_SUFFIXES, LOGO_SUFFIXES, MAX_FONT_BYTES, MAX_L
 from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
 from clipmaker.refine import available as refine_available
-from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir
+from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir, want_clip
 from clipmaker.store import Clip, Job, Project, User, init_db, session_factory, utcnow
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -403,6 +403,22 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                     "jobs": [j.to_dict() for j in p.jobs],
                     "clips": [c.to_dict() | {"url": f"/media/{p.id}/{c.file}" if c.file else None}
                               for c in p.clips]}
+
+    @app.post("/api/clips/{clip_id}/first", status_code=202)
+    def clip_first(clip_id: int, request: Request) -> dict:
+        """The visitor wants this clip's file: make it before the others (D-087)."""
+        with Session() as s:
+            clip = s.get(Clip, clip_id)
+            if clip is None:
+                raise HTTPException(404, "no such clip")
+            _own(s, clip.project_id, request)
+            job_id, key, ready = clip.job_id, clip.key, bool(clip.file)
+            running = s.get(Job, job_id).status == "running"
+        if not ready and not running:
+            raise HTTPException(409, "This clip isn't being made any more.")
+        if not ready:
+            want_clip(engine, job_id, key)
+        return {"clip_id": clip_id, "ready": ready}
 
     @app.post("/api/clips/{clip_id}/edit", status_code=202)
     def edit_clip(clip_id: int, request: Request, start: float | None = Body(None),

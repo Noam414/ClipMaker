@@ -41,10 +41,10 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [ ] L4. Parallel HLS segments for a section (only if ≥ 3 % on top of L2)
   - [x] L5. All sections start downloading as soon as the clips are chosen: up to 5 already do; separate download threads gave only 2 %, not kept (D-080)
   - [x] L6. Transcribe while the audio downloads, identical transcript: 7.1 s → 2.2–2.9 s of transcription left after the download of an 11-min talk; over an hour only speech detection runs early, 6.0 → 4.8 s (D-081). Not yet for direct `.m3u8` links
-  - [ ] L7. Cache info/audio/transcript by video ID for the retention window
+  - [x] L7. Audio kept by video ID for the retention window; the transcript cache covers the rest. The extraction isn't cached (D-086)
   - [ ] L8. Section codec: H.264 vs AV1/VP9 decode cost on ARM, only if the clip is as good
 - [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**
-  - [ ] 1. The MP4 a user clicks Download/Post on goes first
+  - [x] 1. The MP4 a user asks to download goes first, and downloads by itself (D-087)
   - [x] 2. Decode each clip once for scene detection + face sampling: identical cuts, frames and crop paths; first preview 11.3 → 10.2 s, all clips 38.1 → 35.7 s on long_talk (D-082)
   - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
   - [ ] 4. libass startup: fontconfig that sees only our fonts

@@ -6,6 +6,7 @@ a preview in the page), accurate captions, dead-air removal, frame-accurate cut 
 """
 from __future__ import annotations
 
+import heapq
 import itertools
 import json
 import logging
@@ -49,7 +50,8 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
                  on_clip: Callable[[dict], None] | None = None,
                  on_preview: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None,
-                 selection: dict | None = None, asr_memo=None) -> dict:
+                 selection: dict | None = None, asr_memo=None,
+                 wanted: Callable[[], list[str]] | None = None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
@@ -66,7 +68,10 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
     then transcribed here: its exact start/end and all its words come from that.
 
-    `asr_memo` (D-081): `transcribe` results from while the audio was downloading."""
+    `asr_memo` (D-081): `transcribe` results from while the audio was downloading.
+
+    `wanted()` (D-087): ids of the clips the user is waiting for, asked about once a second
+    while clips are made; their remaining work goes before the other clips'."""
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
@@ -191,7 +196,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
                     hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
                     aspect=aspect, brand=brand or {})
         render_clips(result, input_path, info, out_dir, opts, refine, video_source,
-                     started, report, on_clip, on_preview)
+                     started, report, on_clip, on_preview, wanted)
     result["timings"]["render_seconds"] = round(time.perf_counter() - t0, 3)
     result["timings"]["total_seconds"] = round(time.perf_counter() - started, 3)
     (out_dir / "clips.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -210,6 +215,22 @@ def lower_thread_priority(nice: int) -> None:
         pass
 
 
+def lowest_priority(tid: int) -> None:
+    """nice 19 for one of our threads and for every thread of the processes it started. Linux only."""
+    if not hasattr(os, "setpriority"):
+        return
+    try:
+        children = Path(f"/proc/self/task/{tid}/children").read_text().split()
+        threads = [int(t.name) for pid in children for t in Path(f"/proc/{pid}/task").iterdir()]
+    except (OSError, ValueError):  # finished meanwhile, or no such file on this kernel
+        threads = []
+    for t in [tid, *threads]:
+        try:
+            os.setpriority(os.PRIO_PROCESS, t, 19)
+        except OSError:
+            pass
+
+
 class Workers:
     """`n` threads running tasks by priority (lowest first, then in order of submission), so a
     clip that can be finished (encoded) goes before one that is only being planned. `nice`
@@ -217,6 +238,7 @@ class Workers:
 
     def __init__(self, n: int, name: str = "clip", nice: int = 0):
         self.nice = nice
+        self.running: dict[int, object] = {}  # native thread id -> the function it is in
         self.tasks: queue.PriorityQueue = queue.PriorityQueue()
         self.order = itertools.count()
         self.threads = [threading.Thread(target=self._run, name=f"{name}-{i}", daemon=True)
@@ -227,12 +249,30 @@ class Workers:
     def submit(self, priority: tuple, fn) -> None:
         self.tasks.put((priority, next(self.order), fn))
 
+    def withdraw(self, match: Callable[[object], bool]) -> list:
+        """Take back the tasks that haven't started and whose function `match`es."""
+        with self.tasks.mutex:
+            taken = [t for t in self.tasks.queue if t[2] is not None and match(t[2])]
+            self.tasks.queue[:] = [t for t in self.tasks.queue if t not in taken]
+            heapq.heapify(self.tasks.queue)
+        return [t[2] for t in taken]
+
+    def step_back(self, keep: Callable[[object], bool]) -> None:
+        """Lowest OS priority for these threads and the processes they are running, except
+        for functions to `keep`. For good: a normal user can't raise a priority again."""
+        for tid, fn in list(self.running.items()):
+            if not (fn is not None and keep(fn)):
+                lowest_priority(tid)
+
     def _run(self) -> None:
         lower_thread_priority(self.nice)
+        tid = threading.get_native_id()
         while True:
+            self.running[tid] = None
             _, _, fn = self.tasks.get()
             if fn is None:
                 return
+            self.running[tid] = fn
             fn()
 
     def shutdown(self) -> None:
@@ -251,7 +291,8 @@ class Workers:
 def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict,
                  refine: str | bool | None, video_source, started: float,
                  report: Callable[[str, float], None], on_clip: Callable[[dict], None] | None,
-                 on_preview: Callable[[dict], None] | None) -> None:
+                 on_preview: Callable[[dict], None] | None,
+                 wanted: Callable[[], list[str]] | None = None) -> None:
     """Every clip goes plan -> refine -> encode on its own, all clips in parallel (M10, D-072).
     Fills in `result`.
 
@@ -263,7 +304,9 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
       others' once it is planned, on their own workers (`refine.refine_parallelism`).
     - Encode: as soon as a clip is planned and refined. Encodes go before plans.
     The best clip runs at normal priority, the rest at a lower one (`BACKGROUND_NICE`,
-    `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free."""
+    `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free.
+    A clip in `wanted()` (D-087) goes before every task that hasn't started, on the best
+    clip's normal-priority thread, and what already runs for other clips steps back."""
     from clipmaker.reframe import FaceDetector, scan_clip
     from clipmaker.refine import ClipRefiner, refine_model, refine_parallelism
     from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
@@ -376,10 +419,15 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     refine_pool = Workers(min(refine_parallelism()[0], len(clips)), "refine",
                           nice=REFINE_NICE) if refiner else None
 
+    first_wanted: dict[str, int] = {}  # clip id -> the order in which the user asked for it
+
     def pool_for(c: dict) -> Workers:
-        return lead if rank[c["id"]] == 0 else pool
+        return lead if rank[c["id"]] == 0 or c["id"] in first_wanted else pool
 
     def submit(where: Workers, priority: tuple, kind: str, clip: dict, fn) -> None:
+        if clip["id"] in first_wanted:
+            priority = (-1, first_wanted[clip["id"]])
+
         def run() -> None:
             try:
                 fn(clip)
@@ -387,7 +435,30 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
                 events.put(("error", clip, exc))
             else:
                 events.put((kind, clip, None))
+        run.clip_id = clip["id"]
         where.submit(priority, run)
+
+    def next_event() -> tuple | None:
+        """The next event, or None after a second without one (only when someone may ask for a clip)."""
+        try:
+            return events.get(timeout=1.0 if wanted else None)
+        except queue.Empty:
+            return None
+
+    def put_wanted_first() -> None:
+        try:
+            asked = list(wanted())
+        except Exception:  # a database hiccup must not cost the clips
+            log.warning("could not read which clips are wanted first", exc_info=True)
+            return
+        for cid in asked:
+            if cid not in rank or cid in first_wanted:
+                continue
+            first_wanted[cid] = len(first_wanted)
+            for where in (refine_pool, pool):
+                for task in where.withdraw(lambda fn: fn.clip_id == cid) if where else []:
+                    (lead if where is pool else where).submit((-1, first_wanted[cid]), task)
+            pool.step_back(keep=lambda fn: fn.clip_id in first_wanted)
 
     report("preview", 0.52)
     t_refine = time.perf_counter()
@@ -405,7 +476,12 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             for c in (ranked if video_source else ranked[:1]):
                 submit(refine_pool, (rank[c["id"]],), "refined", c, refine_one)
         while done < len(clips):
-            kind, clip, value = events.get()
+            event = next_event()
+            if wanted:
+                put_wanted_first()
+            if event is None:
+                continue
+            kind, clip, value = event
             cid = clip["id"]
             if kind == "error":  # one clip failed: keep the others (D-071)
                 if cid in [f for f, _ in failed]:

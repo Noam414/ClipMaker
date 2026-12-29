@@ -12,6 +12,20 @@ Template:
 - How to reverse:
 ```
 
+## D-087: The clip a visitor wants to download is made first (speed item 1, 2026-12-29)
+- Decision: a preview card has a "Download when ready" button while its MP4 is being made. The click is stored on the job (`options["wanted"]`), and `render_clips` asks for it about once a second. That clip's waiting tasks move to the front, its encode runs on the best clip's normal-priority thread, and whatever runs for other clips drops to nice 19. When the file is there, the page reloads and downloads it.
+- Why the priority drop: moving the clip to the front of the queue alone brought no measurable gain, since the encodes already running kept the CPU.
+- Measured (`long_talk`, 8 clips, 4 cores, asking for the last-ranked clip when the last preview appears; time from the click to its MP4): 33.6 and 39.5 s without, 18.1 and 20.0 s with (two runs each, alternating). From the same moment, the time until all clips are done is the same (34-40 s and 33-41 s).
+- Limits: a refine that is already running isn't interrupted. The drop to nice 19 lasts until the job ends (a normal user can't raise a priority again) and is Linux only; elsewhere only the order changes. The automatic download waits while a clip is playing, and works only in the tab where the button was clicked.
+- How to reverse: don't pass `wanted` in `jobs.run_job`, and remove the button.
+
+## D-086: Audio of YouTube/Twitch links is kept for repeat requests (L7, 2026-12-29)
+- Decision: `audio_cache.py` keeps a link's downloaded audio in `<cache_dir>/link_audio/`, keyed by site, video ID, length and audio format. The same video pasted again skips the download, and the transcript cache (D-035) then skips the transcription. Entries are hard links where possible. They expire like transcripts (the server's 24-h retention), hold at most `CLIPMAKER_LINK_CACHE_GB` (2) and are dropped first when the disk is nearly full. The janitor now also deletes expired transcripts, which so far only happened when a new one was saved.
+- Not cached, unlike the plan in SPEED_PLAN.md: the extraction (~4 s), because it holds signed URLs and because extracting again refuses videos that were removed or made private since. Also not YouTube's captions (about a second).
+- Most useful for Twitch, for YouTube videos without usable captions, and with a paid proxy (D-085).
+- Not tested on a real link; the tests use a stand-in for the download.
+- How to reverse: `CLIPMAKER_LINK_CACHE_GB=0`.
+
 ## D-085: YouTube through a residential proxy, one address per link; clip-download sites rejected (2026-12-28)
 - Context: YouTube blocks the live server completely (H-007). The owner suggested using a site that downloads parts of YouTube videos.
 - Looked at (2026-12-28, prices from the services' own live listings): `lurkapi/youtube-video-clipper` on Apify: its README says $0.044 for a 60-s 1080p clip, but the price in force since 2026-06-22 is $0.30 per clip *second* ($18 a minute). `fractalai/youtube-video-clipper`: $1.50 per 1080p clip plus $0.09 per run. `nodexagent/youtube-video-cut-and-download`: all 43 runs of the last 30 days failed. Free sites: cobalt's docs say its hosted API isn't meant for other projects without permission and is protected against bots; others weren't checked one by one.
