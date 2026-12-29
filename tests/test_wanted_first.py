@@ -21,8 +21,9 @@ from test_jobs import _settings
 
 def test_withdraw_takes_only_waiting_tasks():
     pool, gate, ran = Workers(1), threading.Event(), []
-    pool.submit((0,), gate.wait)
-    time.sleep(0.05)  # the first task is running now
+    started = threading.Event()
+    pool.submit((0,), lambda: (started.set(), gate.wait(10)))
+    assert started.wait(5)
     for name in "abc":
         fn = lambda name=name: ran.append(name)  # noqa: E731
         fn.clip_id = name
@@ -66,23 +67,17 @@ def test_running_work_steps_back_with_its_processes():
         pool.shutdown()
 
 
-def _render(tmp_path, monkeypatch, wanted, n=6):
-    """`render_clips` with stand-ins for the slow work; the order in which clips are encoded."""
+def _render(tmp_path, monkeypatch, wanted=None, before_encode=lambda clip: None, n=6):
+    """`render_clips` on one background worker, with stand-ins for the slow work; the order in
+    which clips are encoded, without the best one (it has a thread of its own)."""
     from clipmaker import scenes
 
-    encoded, all_planned = [], threading.Event()
-    previews = []
+    encoded = []
 
     def encode(clip, *args, **kwargs):
         encoded.append(clip["id"])
-        all_planned.wait(5)  # until every clip is planned, the best clip and one other are "encoding"
-        time.sleep(0.05)
+        before_encode(clip)
         clip.update(file=f"{clip['id']}.mp4", timings={})
-
-    def on_preview(clip):
-        previews.append(clip["id"])
-        if len(previews) == n:
-            threading.Timer(1.5, all_planned.set).start()  # time for `wanted` to be asked
 
     monkeypatch.setenv("CLIPMAKER_RENDER_WORKERS", "1")
     monkeypatch.setattr(scenes, "detect_scene_cuts_in", lambda *a: [])
@@ -94,24 +89,32 @@ def _render(tmp_path, monkeypatch, wanted, n=6):
     result = {"clips": clips, "timings": {}, "transcript": {"segments": [], "language": "en"}}
     pipeline.render_clips(result, Path("x.mp4"), SimpleNamespace(duration=200.0, width=1920, height=1080),
                           tmp_path, {"reframe": False}, False, None, time.perf_counter(), lambda *a: None,
-                          None, on_preview, wanted)
+                          None, None, wanted)
     assert all(c["file"] for c in clips)
-    return encoded
+    return [c for c in encoded if c != "clip_00"]
 
 
 def test_the_wanted_clip_is_encoded_next(tmp_path, monkeypatch):
-    usual = _render(tmp_path, monkeypatch, None)
-    assert usual[0] == "clip_00" and usual.index("clip_05") == 5
-    asked = _render(tmp_path, monkeypatch, lambda: ["clip_05", "nonsense"])
-    assert sorted(asked) == sorted(usual)
-    assert asked.index("clip_05") <= 2  # after the best clip and at most one already running
+    assert _render(tmp_path, monkeypatch)[-1] == "clip_05"  # the lowest score
+    asked, made = threading.Event(), threading.Event()
+
+    def before_encode(clip):
+        if clip["id"] == "clip_01":  # the only background worker is busy when the click comes...
+            asked.set()
+            assert made.wait(20)  # ... and stays busy until the wanted clip is made
+        if clip["id"] == "clip_05":
+            made.set()
+
+    order = _render(tmp_path, monkeypatch, lambda: ["clip_05", "nonsense"] if asked.is_set() else [],
+                    before_encode)
+    assert order == ["clip_01", "clip_05", "clip_02", "clip_03", "clip_04"]
 
 
 def test_a_failing_question_does_not_cost_the_clips(tmp_path, monkeypatch):
     def broken():
         raise RuntimeError("database is locked")
 
-    assert len(_render(tmp_path, monkeypatch, broken)) == 6
+    assert len(_render(tmp_path, monkeypatch, broken)) == 5
 
 
 @pytest.fixture()
