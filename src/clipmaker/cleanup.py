@@ -114,6 +114,10 @@ def make_room(engine: Engine, data_dir: Path, need_free: int,
     free = free or free_bytes
     if need_free <= 0 or free(data_dir) >= need_free:
         return []
+    from clipmaker import audio_cache
+
+    if audio_cache.clear() and free(data_dir) >= need_free:  # cached copies go before anyone's clips
+        return []
     with Session(engine) as s:
         candidates = [p.id for p in _idle_projects(s)]
     deleted = []
@@ -149,9 +153,13 @@ class Janitor:
         return retention_hours() > 0 or min_free_bytes() > 0
 
     def run_once(self) -> None:
+        from clipmaker import audio_cache, transcript_cache
+
         expire_old(self.engine, self.data_dir, retention_hours())
         if retention_hours() > 0:
             expire_brands(self.data_dir, brand_days())
+            audio_cache.prune()
+            transcript_cache.prune()
         make_room(self.engine, self.data_dir, min_free_bytes())
 
     def _loop(self) -> None:
