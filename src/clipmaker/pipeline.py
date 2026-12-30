@@ -39,6 +39,7 @@ def render_workers(n_clips: int) -> int:
 
 def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: str | None = None,
                  transcribe: bool = True, max_clips: int | None = None,
+                 clip_length: str = "auto",
                  clip_cap: int | None = None,
                  render: bool = True, captions: bool = True,
                  remove_dead_air: bool = True, reframe: bool = True,
@@ -68,10 +69,16 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
     then transcribed here: its exact start/end and all its words come from that.
 
+    `clip_length` (D-089): "auto" (15-60 s), "short", "medium" or "long" (`segment.CLIP_LENGTHS`).
+
     `asr_memo` (D-081): `transcribe` results from while the audio was downloading.
 
     `wanted()` (D-087): ids of the clips the user is waiting for, asked about once a second
     while clips are made; their remaining work goes before the other clips'."""
+    from clipmaker.segment import CLIP_LENGTHS
+
+    if clip_length not in CLIP_LENGTHS:
+        raise ValueError(f"clip_length must be one of {list(CLIP_LENGTHS)}")
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
@@ -124,15 +131,16 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     if result["transcript"]:
         from dataclasses import asdict as _asdict
 
-        from clipmaker.segment import candidate_clips, select_clips, split_sentences
+        from clipmaker.segment import candidates_for_length, select_clips, split_sentences
 
         report("highlights", 0.5)
         sentences = split_sentences(result["transcript"]["segments"])
         result["sentences"] = [_asdict(x) for x in sentences]
         from clipmaker.highlights import rescore
 
-        candidates = candidate_clips(sentences)
-        parts = rescore(candidates, sentences)
+        candidates, used = candidates_for_length(sentences, clip_length)
+        result["clip_length"] = {"wanted": clip_length, "used": used}
+        parts = rescore(candidates, sentences, CLIP_LENGTHS[used].ideal_s)
         from clipmaker.llm_scoring import blend_scores, scorer_from_env
 
         for cid, llm in blend_scores(candidates, scorer_from_env()).items():
@@ -338,7 +346,10 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     def locate(clip: dict, src: Path, off: float, vinfo) -> None:
         """Our own words for this clip's section, and its exact start and end from them."""
         from clipmaker.transcribe import transcribe
+        from clipmaker.segment import CLIP_LENGTHS
         from clipmaker.ytcaptions import snap_clip, trim_segments
+
+        length = CLIP_LENGTHS[result["clip_length"]["used"]]
 
         found = transcribe(src, language=result["transcript"]["language"], selection_only=fast_only).to_dict()
         ours = [{**s, "start": round(s["start"] + off, 3), "end": round(s["end"] + off, 3),
@@ -347,7 +358,8 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         lo, hi = limits[clip["id"]]
         clip["selected"] = [clip["start"], clip["end"]]
         clip["start"], clip["end"] = snap_clip(clip["start"], clip["end"], ours,
-                                               (off, off + vinfo.duration), (lo, hi), info.duration)
+                                               (off, off + vinfo.duration), (lo, hi), info.duration,
+                                               (length.min_s, length.max_s))
         clip["duration"] = round(clip["end"] - clip["start"], 3)
         ours = trim_segments(ours, min(lo, clip["start"]), max(hi, clip["end"]))
         clip["text"] = " ".join(w["word"] for s in ours for w in s["words"]

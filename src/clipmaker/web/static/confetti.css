@@ -85,6 +85,8 @@ fieldset.choices + fieldset.choices { margin-top: 16px; }
 .opts input, .pill-check input { position: absolute; opacity: 0; }
 .opts span { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 2.5px solid var(--ink); border-radius: 12px; padding: 10px 6px;
   font-weight: 600; font-size: 14px; cursor: pointer; background: #fff; text-align: center; height: 100%; }
+.opts.four { grid-template-columns: repeat(4, 1fr); }
+.opts.four span { gap: 2px; } .opts.four small { font-weight: 500; font-size: 12px; white-space: nowrap; }
 .opts.two span { flex-direction: row; justify-content: center; }
 .opts input:checked + span { background: var(--sky); color: #fff; box-shadow: 3px 3px 0 var(--ink); }
 .opts input:focus-visible + span, .pill-check input:focus-visible + span { outline: 3px solid var(--tomato-deep); outline-offset: 2px; }

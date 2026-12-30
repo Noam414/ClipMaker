@@ -27,6 +27,7 @@
          {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
         {% if nfail %}<span class="err" id="failed">⚠️ {{ nfail }} clip{{ "" if nfail == 1 else "s" }} couldn't be made. The others are fine; the reason is on {{ "its" if nfail == 1 else "each" }} card.</span>{% endif %}
         {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
+        {% if opts.get("clip_length_fallback") %}<span class="scan" id="length-fallback">📏 No good cut of the length you picked, so these clips are 15–60 s.</span>{% endif %}
         {% if keep_hours %}<span class="clock" id="expiry">⏰ deleted {{ keep_hours|int }} h after upload{% if delete_in %} (in about {{ delete_in }}){% endif %}. Download the clips you want to keep.</span>{% endif %}</p>
       {% elif job and job.status == "failed" %}
       <h1 dir="auto">{{ project.name }}</h1>

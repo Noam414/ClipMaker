@@ -258,6 +258,9 @@ def run_job(engine: Engine, data_dir: Path, job_id: int, runner: Runner) -> str:
         scan = prescan_summary(result)
         if scan:  # shown on the results page; written after the run, so never a pipeline input
             job.options = {**(job.options or {}), "prescan": scan}
+        length = result.get("clip_length") or {}
+        if length and length["used"] != length["wanted"]:  # no clip of that length: the page says so
+            job.options = {**(job.options or {}), "clip_length_fallback": True}
         s.commit()
     return "done"
 

@@ -49,6 +49,15 @@
           <label><input type="radio" name="aspect" value="16:9"><span><i class="shape wide" aria-hidden="true"></i>Wide 16:9</span></label>
         </div>
       </fieldset>
+      <fieldset class="choices" id="clip_length">
+        <legend>Clip length</legend>
+        <div class="opts four">
+          <label><input type="radio" name="clip_length" value="auto" checked><span>Auto<small>15–60 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="short"><span>Short<small>15–30 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="medium"><span>Medium<small>30–60 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="long"><span>Long<small>60–90 s</small></span></label>
+        </div>
+      </fieldset>
       <fieldset class="choices" id="caption_style">
         <legend>Captions</legend>
         <div class="opts caps">
@@ -121,7 +130,7 @@
   const form = $("upload"), fileInput = $("file");
   const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
   function options() {
-    return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"),
+    return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"), clip_length: pick("clip_length"),
             emoji: $("emoji").checked, brand: $("use_brand").checked, thorough: $("thorough").checked,
             accurate: !!($("accurate") && $("accurate").checked)};
   }

@@ -106,7 +106,7 @@ def length_score(seconds: float, ideal: float = 30.0) -> float:
     return 1.0 - min(abs(seconds - ideal) / ideal, 1.0)
 
 
-def score_candidate(c: Candidate, sentences: list[Sentence]) -> Score:
+def score_candidate(c: Candidate, sentences: list[Sentence], ideal_s: float = 30.0) -> Score:
     sents = sentences[c.first:c.last + 1]
     # the opening = first sentence, or the first two if the first is very short ("Okay.")
     opening = sents[0].text
@@ -118,7 +118,7 @@ def score_candidate(c: Candidate, sentences: list[Sentence]) -> Score:
         "content": content_score(text),
         "completeness": 1.0 if sents[-1].text.rstrip("\"'”’)").endswith(SENTENCE_END) else 0.4,
         "pacing": pacing_score(len(_tokens(text)), c.duration),
-        "length": length_score(c.duration),
+        "length": length_score(c.duration, ideal_s),
     }
     total = sum(WEIGHTS[k] * v for k, v in parts.items())
     if starts_with_filler(sents[0].text):
@@ -128,11 +128,11 @@ def score_candidate(c: Candidate, sentences: list[Sentence]) -> Score:
     return Score(round(max(total, 0.0), 4), {k: round(v, 3) for k, v in parts.items()})
 
 
-def rescore(candidates: list[Candidate], sentences: list[Sentence]) -> dict[int, dict]:
+def rescore(candidates: list[Candidate], sentences: list[Sentence], ideal_s: float = 30.0) -> dict[int, dict]:
     """Replace each candidate's score in place; returns id(candidate) -> parts for reporting."""
     parts = {}
     for c in candidates:
-        s = score_candidate(c, sentences)
+        s = score_candidate(c, sentences, ideal_s)
         c.score = s.total
         parts[id(c)] = s.parts
     return parts

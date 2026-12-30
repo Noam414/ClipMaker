@@ -185,10 +185,11 @@ def clip_limits(clips: list[dict], duration: float) -> dict[str, tuple[float, fl
 
 
 def snap_clip(start: float, end: float, segments: list[dict], section: tuple[float, float],
-              limits: tuple[float, float], duration: float) -> tuple[float, float]:
+              limits: tuple[float, float], duration: float,
+              length: tuple[float, float] = (MIN_CLIP_S, MAX_CLIP_S)) -> tuple[float, float]:
     """The run of our whole sentences closest to [start, end], preferring edges in a real
     pause and at the end of a finished sentence. `segments` are our words for the `section` (source times). Sentences the section
-    cuts through can't start or end a clip."""
+    cuts through can't start or end a clip. `length`: the shortest and longest clip wanted."""
     sentences: list[Sentence] = split_sentences(segments)
     if not sentences:
         raise ValueError("No speech was found in this part of the video.")
@@ -209,9 +210,9 @@ def snap_clip(start: float, end: float, segments: list[dict], section: tuple[flo
                 + UNFINISHED_COST_S * ((not whole_a) + (not whole_b)))
 
     # a short video's only clip may itself be shorter than the minimum
-    for shortest in (min(MIN_CLIP_S, end - start), 5.0):
+    for shortest in (min(length[0], end - start), 5.0):
         runs = [(cost(i, a, j, b), a, b) for i, a in starts for j, b in ends
-                if i <= j and shortest <= b - a <= MAX_CLIP_S]
+                if i <= j and shortest <= b - a <= length[1]]
         if runs:
             _, a, b = min(runs)
             return round(max(a, 0.0), 3), round(b, 3)

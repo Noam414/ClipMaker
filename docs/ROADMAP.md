@@ -46,9 +46,9 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**
   - [x] 1. The MP4 a user asks to download goes first, and downloads by itself (D-087)
   - [x] 2. Decode each clip once for scene detection + face sampling: identical cuts, frames and crop paths; first preview 11.3 → 10.2 s, all clips 38.1 → 35.7 s on long_talk (D-082)
-  - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
-  - [ ] 4. libass startup: fontconfig that sees only our fonts
-  - [ ] 5. Refine all clips in one batch (faster-whisper `BatchedInferencePipeline`)
+  - [x] 3. Cap x264 threads per parallel encode: measured, not kept. 2 threads gave 1.8 % on all clips and 2.4 % on the first MP4, under the 3 % bar (D-088)
+  - [x] 4. libass startup: measured, not built. ~5 ms per clip to win (D-088)
+  - [x] 5. Refine all clips in one batch: measured, not built. All clips 9.6 → 8.8 s, but the first one waits 3.2 → 8.8 s and the text changes on some clips (D-088)
   - [ ] 6. Faster VAD with identical chunks (fast-silero-vad; TEN VAD only if identical)
   - [ ] 7. ARM server: onnxruntime/KleidiAI and CTranslate2 backends, measured in the CI ARM job
   - [ ] 8. Research: Moonshine v2 streaming models (adopt only if faster and as accurate)
@@ -66,7 +66,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] Gaming split layout: facecam on top, game below
 - [x] Even loudness on every clip: about 7 dB too quiet before, within 1-3 dB of -14 LUFS now (D-083)
 - [x] Camera like an editor: stands still, short eased moves, cuts instead of long pans; same `face_inside_rate` (D-084)
-- [ ] Clip length choice in the web app
+- [x] Clip length choice: Auto (15–60 s), Short 15–30, Medium 30–60, Long 60–90, in the web app and CLI (`--clip-length`, D-089)
 - [ ] Score breakdown and the reason a clip was picked, on its card
 - [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
 - [ ] Profanity: masked captions and muted audio, EN + HE, off by default

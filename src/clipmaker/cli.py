@@ -192,6 +192,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--max-clips", type=int, default=None,
                         help="most clips to make (default: by length, 5 up to 30 min, up to 15 for 4 h; "
                              "or CLIPMAKER_MAX_CLIPS)")
+    parser.add_argument("--clip-length", choices=("auto", "short", "medium", "long"), default="auto",
+                        help="short: 15-30 s, medium: 30-60 s, long: 60-90 s (default auto: 15-60 s); dead air "
+                             "is cut afterwards, so a clip can come out a little shorter")
     parser.add_argument("--thorough", action="store_true",
                         help="transcribe all the speech of inputs over an hour (slower; default: a quick "
                              "pre-scan keeps the best ~40%%; or CLIPMAKER_THOROUGH=1)")
@@ -281,6 +284,7 @@ def _process(argv: list[str]) -> int:
     def run(inputs: dict) -> dict:
         return run_pipeline(inputs.pop("input_path"), args.out, language=args.language,
                             transcribe=not args.no_transcribe, captions=not args.no_captions, max_clips=args.max_clips,
+                            clip_length=args.clip_length,
                             remove_dead_air=not args.keep_pauses, reframe=not args.static_crop,
                             caption_style=args.caption_style, keywords=not args.no_keywords,
                             emoji=args.emoji, hook_title=not args.no_title,

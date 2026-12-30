@@ -12,6 +12,19 @@ Template:
 - How to reverse:
 ```
 
+## D-089: The user can choose the clip length (2026-12-30)
+- Decision: `clip_length` = `auto` (15-60 s, exactly the old behaviour, still the default), `short` (15-30 s), `medium` (30-60 s) or `long` (60-90 s); web "Clip length", CLI `--clip-length`. The table `segment.CLIP_LENGTHS` holds the range and the length that scores best (30 / 22 / 45 / 75 s). When no run of whole sentences fits the wanted range, the job falls back to `auto` and the project page says so, rather than giving no clips.
+- Alternatives considered: the old project's 90-180 s option (our editor stops at 90 s; add it only if asked for); a free min/max field (more ways to get no clip); cutting mid-sentence to hit the length (breaks the sentence-boundary rule).
+- Known limits: the range is for the source, before dead air is cut, so an output can be a little shorter. A video shorter than the wanted minimum gives one clip of the whole talk, as before. Long clips take longer to make, in proportion to their length.
+- How to reverse: remove the option from `_render_options`, the CLI and the page; `auto` is the old code path.
+
+## D-088: Speed items 3, 4 and 5 measured and not adopted (2026-12-30)
+- Decision: keep x264's own thread count, the system fontconfig, and one refine call per clip. SPEED_PLAN asks for at least 3 % on total time or on the first MP4.
+- x264 threads (item 3), 4-core VM, `long_talk`, 5 clips. Encodes alone, 4 at a time (2 runs each): default 15.6 s, 1 thread 15.6 s, 2 threads 14.2 s, 3 threads 14.7 s; same file size (within 0.05 %), SSIM of 2 threads against default >= 0.99999. In the full pipeline (4 runs each, alternating, means): all clips 37.4 -> 36.7 s (1.8 %), first MP4 19.2 -> 18.8 s (2.4 %). On 2 cores (`taskset`) the difference was within the noise.
+- libass startup (item 4): a 0.1 s render takes 42 ms without subtitles, 59 ms with, 54 ms when fontconfig sees only DejaVu. At most 5 ms per clip.
+- Batched refine (item 5), `small.en`, 5 clips of 29 s, 2 runs: all clips 9.5 and 9.8 s today, 9.0 and 8.6 s batched. But the first clip's words come after 3.2 s today and only with the whole batch then, and the text differed on 2 of 5 clips.
+- Not measured: the ARM server. If encoding turns out to dominate there, item 3 is the one to try again (`-threads 2` after `-crf` in `render.render_clip`).
+
 ## D-087: The clip a visitor wants to download is made first (speed item 1, 2026-12-29)
 - Decision: a preview card has a "Download when ready" button while its MP4 is being made. The click is stored on the job (`options["wanted"]`), and `render_clips` asks for it about once a second. That clip's waiting tasks move to the front, its encode runs on the best clip's normal-priority thread, and whatever runs for other clips drops to nice 19. When the file is there, the page reloads and downloads it.
 - Why the priority drop: moving the clip to the front of the queue alone brought no measurable gain, since the encodes already running kept the CPU.
