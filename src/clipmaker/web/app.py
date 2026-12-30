@@ -25,10 +25,12 @@ from clipmaker.brand import (FONT_SUFFIXES, LOGO_SUFFIXES, MAX_FONT_BYTES, MAX_L
 from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
 from clipmaker.refine import available as refine_available
+from clipmaker.highlights import PART_LABELS, reasons
 from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir, want_clip
 from clipmaker.store import Clip, Job, Project, User, init_db, session_factory, utcnow
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES.env.globals.update(clip_reasons=reasons, part_labels=PART_LABELS)
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CHUNK = 1024 * 1024
 

@@ -106,12 +106,43 @@ def length_score(seconds: float, ideal: float = 30.0) -> float:
     return 1.0 - min(abs(seconds - ideal) / ideal, 1.0)
 
 
+def _opening(texts: list[str]) -> str:
+    """The first sentence, or the first two if the first is very short ("Okay.")."""
+    if len(texts) > 1 and len(_tokens(texts[0])) <= 2:
+        return texts[0] + " " + texts[1]
+    return texts[0] if texts else ""
+
+
+PART_LABELS = {"hook": "Hook", "content": "Substance", "completeness": "Ending", "pacing": "Pace",
+               "length": "Length", "llm": "AI rating"}
+
+
+def reasons(text: str, parts: dict) -> list[str]:
+    """Why a clip was picked, in plain words for its card (D-090), strongest signal first.
+    Made from the same signals as the score, so it never claims more than was measured."""
+    opening = _opening(re.split(rf"(?<=[{re.escape(''.join(SENTENCE_END))}])\s+", text.strip()))
+    t, toks, out = _norm(opening), _tokens(opening), []
+    if parts.get("hook", 0) >= 0.3:
+        if "?" in opening:
+            out.append("Opens with a question")
+        elif any(p in t for p in HOOK_PHRASES):
+            out.append("Opens with a strong line")
+        elif any(w.isdigit() or w in NUMBER_WORDS for w in toks):
+            out.append("Opens with a number")
+        if any(w in SECOND_PERSON for w in toks):
+            out.append("Talks straight to the viewer")
+    if parts.get("content", 0) >= 0.6:
+        out.append("Full of questions, numbers or strong words")
+    if parts.get("completeness", 0) >= 1:
+        out.append("Ends on a finished sentence")
+    if parts.get("pacing", 0) >= 1:
+        out.append("Comfortable talking speed")
+    return out[:3]
+
+
 def score_candidate(c: Candidate, sentences: list[Sentence], ideal_s: float = 30.0) -> Score:
     sents = sentences[c.first:c.last + 1]
-    # the opening = first sentence, or the first two if the first is very short ("Okay.")
-    opening = sents[0].text
-    if len(_tokens(opening)) <= 2 and len(sents) > 1:
-        opening = opening + " " + sents[1].text
+    opening = _opening([s.text for s in sents[:2]])
     text = " ".join(s.text for s in sents)
     parts = {
         "hook": hook_score(opening),

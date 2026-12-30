@@ -77,7 +77,12 @@
       </div>{% endif %}
       <h3 class="title" dir="auto">{{ c.title or ("Clip " ~ loop.index) }}</h3>
       <p class="sub">{{ "%.0f"|format(c.data.get("output_duration", c.end - c.start)) }} s · from {{ "%d:%02d"|format((c.start // 60)|int, (c.start % 60)|int) }} in the video</p>
-      <div class="tags">{% for k, v in (c.data.get("score_parts") or {}).items() %}<span>{{ k }} {{ "%.0f"|format(v * 100) }}</span>{% endfor %}</div>
+      {% set parts = c.data.get("score_parts") or {} %}
+      {% if parts %}{% set why = clip_reasons(c.text, parts) %}
+      {% if why %}<p class="why-picked"><b>Why this clip:</b> {{ why|join(" · ") }}</p>{% endif %}
+      <details class="breakdown"><summary>Score breakdown</summary>
+        <dl class="parts">{% for k, v in parts.items() %}<div><dt>{{ part_labels.get(k, k) }}</dt><dd><i style="width: {{ "%.0f"|format(v * 100) }}%" aria-hidden="true"></i></dd><dd class="n">{{ "%.0f"|format(v * 100) }}</dd></div>{% endfor %}</dl>
+      </details>{% endif %}
       {% if c.file %}<div class="row-btns"><a class="btn" data-ready="{{ c.id }}" href="/media/{{ project.id }}/{{ c.file }}?download=1">⬇ Download</a></div>{% elif c.data.get("preview") %}<p class="pv-note">⚡ Preview. {% if c.data.get("layout") == "split" %}The finished clip has a split screen. {% endif %}The download is being made…</p>{% if job and job.status == "running" %}<div class="row-btns"><button class="btn first" type="button" data-clip="{{ c.id }}"{% if c.key in (opts.get("wanted") or []) %} disabled>⏳ Up next. Downloads by itself{% else %}>⬇ Download when ready{% endif %}</button></div><p class="pv-note first-status" role="status"></p>{% endif %}{% endif %}
       <details><summary>Transcript</summary><p dir="auto">{{ c.text }}</p></details>
       {% if job and job.status == "done" and c.file %}

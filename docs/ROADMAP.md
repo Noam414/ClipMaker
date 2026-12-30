@@ -67,7 +67,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Even loudness on every clip: about 7 dB too quiet before, within 1-3 dB of -14 LUFS now (D-083)
 - [x] Camera like an editor: stands still, short eased moves, cuts instead of long pans; same `face_inside_rate` (D-084)
 - [x] Clip length choice: Auto (15–60 s), Short 15–30, Medium 30–60, Long 60–90, in the web app and CLI (`--clip-length`, D-089)
-- [ ] Score breakdown and the reason a clip was picked, on its card
+- [x] Score breakdown and the reason a clip was picked, on its card (D-090)
 - [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
 - [ ] Profanity: masked captions and muted audio, EN + HE, off by default
 - [ ] Blurred-background layout for screens and slides

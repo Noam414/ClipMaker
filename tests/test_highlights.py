@@ -1,4 +1,4 @@
-from clipmaker.highlights import content_score, hook_score, rescore, score_candidate, starts_with_filler
+from clipmaker.highlights import content_score, hook_score, reasons, rescore, score_candidate, starts_with_filler
 from clipmaker.segment import Candidate, Sentence, select_clips
 
 
@@ -50,3 +50,23 @@ def test_rescore_then_select_picks_hook():
 
 def test_outro_ending_is_penalized():
     assert score_candidate(_cand(2, 5), SENTS).total > score_candidate(_cand(2, 6), SENTS).total
+
+
+ALL = {"hook": 1.0, "content": 1.0, "completeness": 1.0, "pacing": 1.0, "length": 1.0}
+
+
+def test_reasons_name_the_opening():
+    assert reasons("Why do most people quit? They stop.", ALL)[0] == "Opens with a question"
+    assert reasons("The secret is boring. You repeat it.", ALL)[0] == "Opens with a strong line"
+    assert reasons("Three hundred people came.", ALL)[0] == "Opens with a number"
+    assert "Talks straight to the viewer" in reasons("You need to hear this.", ALL)
+    assert reasons("Okay. What if it fails? Then rest.", ALL)[0] == "Opens with a question"
+    assert reasons("הסוד הוא פשוט. נסו.", ALL)[0] == "Opens with a strong line"
+
+
+def test_reasons_only_claim_what_was_measured():
+    # a question later in the clip isn't its opening, and weak signals aren't reasons
+    assert reasons("It rained that day. Why?", {**ALL, "hook": 0.0, "content": 0.2}) == [
+        "Ends on a finished sentence", "Comfortable talking speed"]
+    assert reasons("It rained", {k: 0.0 for k in ALL}) == [] and reasons("", ALL)
+    assert len(reasons("Why do you stop? Five times.", ALL)) == 3

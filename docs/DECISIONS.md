@@ -12,6 +12,12 @@ Template:
 - How to reverse:
 ```
 
+## D-090: Clip cards say why the clip was picked (2026-12-30)
+- Decision: up to three plain reasons per card ("Opens with a question", "Ends on a finished sentence"...), and the score's parts as labelled bars under "Score breakdown". `highlights.reasons` derives them from the clip's text and its stored `score_parts` when the page is drawn, so older projects get them too.
+- Alternatives considered: an LLM-written reason (needs a key, H-004, and can claim things nobody measured); storing the reasons in `clips.json` (they would go stale after a caption edit).
+- Known limits: the parts are from when the clip was chosen; editing a clip's text changes the opening's reason but not the numbers. The page is in English, like the rest of the site.
+- How to reverse: the block in `project.html`; `reasons` and `PART_LABELS` are used nowhere else.
+
 ## D-089: The user can choose the clip length (2026-12-30)
 - Decision: `clip_length` = `auto` (15-60 s, exactly the old behaviour, still the default), `short` (15-30 s), `medium` (30-60 s) or `long` (60-90 s); web "Clip length", CLI `--clip-length`. The table `segment.CLIP_LENGTHS` holds the range and the length that scores best (30 / 22 / 45 / 75 s). When no run of whole sentences fits the wanted range, the job falls back to `auto` and the project page says so, rather than giving no clips.
 - Alternatives considered: the old project's 90-180 s option (our editor stops at 90 s; add it only if asked for); a free min/max field (more ways to get no clip); cutting mid-sentence to hit the length (breaks the sentence-boundary rule).
