@@ -100,6 +100,7 @@
         if (!next) { video.pause(); seek(ranges[0][0]); return; }
         if (t < next[0] - 0.05) { seek(next[0]); return; }  // a removed pause
       }
+      video.muted = (d.muted || []).some(([a, b]) => t >= a && t < b);  // clean language
       draw(t);
     }
     // timeupdate alone is ~4 times a second; frames give smooth motion while playing

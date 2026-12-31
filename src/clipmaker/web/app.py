@@ -38,7 +38,7 @@ CHUNK = 1024 * 1024
 
 def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False,
                     aspect: str = "9:16", thorough: bool = False, accurate: bool | None = None,
-                    clip_length: str = "auto") -> dict:
+                    clip_length: str = "auto", clean: bool = False) -> dict:
     """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033,
     aspect ratio D-034, "thorough" = no pre-scan for long inputs D-045); defaults add nothing,
     so the job runs with the pipeline's own defaults."""
@@ -64,6 +64,8 @@ def _render_options(layout: str = "single", caption_style: str = "bold", emoji: 
         raise HTTPException(400, f"clip_length must be one of {list(CLIP_LENGTHS)}")
     if clip_length != "auto":  # D-089
         opts["clip_length"] = clip_length
+    if clean:  # D-093
+        opts["clean"] = True
     if thorough:
         opts["thorough"] = True
     if accurate:  # D-050: re-transcribe the chosen clips with faster-whisper (refine pass, D-049)
@@ -302,11 +304,11 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     @app.post("/api/projects", status_code=201)
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
-               caption_style: str = Form("bold"), emoji: bool = Form(False),
+               caption_style: str = Form("bold"), emoji: bool = Form(False), clean: bool = Form(False),
                aspect: str = Form("9:16"), brand: bool = Form(False),
                thorough: bool = Form(False), accurate: bool | None = Form(None),
                clip_length: str = Form("auto")) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length)
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length, clean)
         kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
@@ -340,10 +342,10 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
-                    emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
+                    emoji: bool = Body(False), clean: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
                     thorough: bool = Body(False), accurate: bool | None = Body(None),
                     clip_length: str = Body("auto")) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length)
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length, clean)
         kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of

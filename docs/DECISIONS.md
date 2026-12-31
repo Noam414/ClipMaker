@@ -12,6 +12,13 @@ Template:
 - How to reverse:
 ```
 
+## D-093: Clean language, off by default (2026-12-31)
+- Decision: option `clean` (web "Clean language", CLI `--clean`). Strong swear words and slurs in English and Hebrew are masked in the captions and the automatic hook title (the first letter stays), and silenced in the sound; the in-page preview does both too. The lists are in `profanity.py`. They are matched on whole words, with Hebrew prefixes, vowel points and the two-word "כוס אמק" handled.
+- Ordinary insults ("idiot", "אידיוט") and words with a common harmless meaning ("זין", "כוס" alone, "Dick") are left alone: the old project's lists flagged them and were annoying (OLD_PROJECT_LESSONS.md).
+- Alternatives considered: a bleep (easy to add, but silence is less intrusive); cutting the word out (a visible jump, and it breaks the sentence); a published word list (long, English-only, full of mild words).
+- Known limits: only words the recognizer wrote down are caught. Accurate timing needs the "Accurate captions" pass: without it word times are estimates (D-002), so 0.25 s more is silenced on each side and a word can still be partly heard. A title the user types is not masked, and the text box for editing captions shows the original words. Checked by hand on synthetic English speech: a swear word could no longer be transcribed from the finished clip, with 0.5 s silenced with accurate timing and 1.0 s (touching the next words) without it. Not checked on a human voice or on Hebrew speech.
+- How to reverse: remove the option from the page, the CLI and `_render_options`; it changes nothing when off.
+
 ## D-092: Faster VAD (speed item 6) looked at and not adopted (2026-12-31)
 - Decision: keep Silero VAD as sherpa-onnx runs it. `fast-silero-vad` 0.1.2 (Apache-2.0) ships no model: it has to be exported with PyTorch, plus a C++ build for its fastest mode, and it lists Linux and macOS only, while the owner runs on Windows.
 - Measured here: VAD on `long_talk` (655 s of audio) takes 1.25 s of wall time on 4 cores, 3.4 s of CPU. The package's own benchmark claims about 2.5x the C++ version, so the most it could save is about 0.75 s, once per video, and nothing for links whose audio is transcribed while it downloads (D-081). Its output was not compared with ours, since the package already failed on the points above.

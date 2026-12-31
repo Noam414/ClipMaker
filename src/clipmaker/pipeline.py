@@ -46,6 +46,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
                  layout: str = "single", aspect: str = "9:16", brand: dict | None = None,
+                 clean: bool = False,
                  thorough: bool = False, refine: str | bool | None = None,
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
@@ -70,6 +71,8 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     then transcribed here: its exact start/end and all its words come from that.
 
     `clip_length` (D-089): "auto" (15-60 s), "short", "medium" or "long" (`segment.CLIP_LENGTHS`).
+
+    `clean` (D-093): swear words masked in captions and titles, and silenced.
 
     `asr_memo` (D-081): `transcribe` results from while the audio was downloading.
 
@@ -202,7 +205,7 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
         opts = dict(remove_dead_air=remove_dead_air, captions=captions, reframe=reframe,
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
                     hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
-                    aspect=aspect, brand=brand or {})
+                    aspect=aspect, brand=brand or {}, clean=clean)
         render_clips(result, input_path, info, out_dir, opts, refine, video_source,
                      started, report, on_clip, on_preview, wanted)
     result["timings"]["render_seconds"] = round(time.perf_counter() - t0, 3)
@@ -601,7 +604,7 @@ def emoji_overlays(events: list[dict]) -> list | None:
 
 
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
-                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand")
+                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand", "clean")
 # split: two stacked panels when two people don't fit (D-032); fit: the whole picture over a
 # blurred copy of itself, for screens and slides (D-091)
 LAYOUTS = ("single", "split", "fit")
@@ -618,7 +621,7 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
-         "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {},
+         "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {}, "clean": False,
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     o["brand"] = o["brand"] or {}
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
@@ -661,6 +664,7 @@ def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dic
     from clipmaker.brand import apply_brand
     from clipmaker.captions import STYLES, clip_words, group_words
     from clipmaker.keywords import hook_title as make_title
+    from clipmaker.profanity import clean_text, clean_words
     from clipmaker.trim import cut_spans, drop_words_in, filler_spans, kept_ranges, remap_words
 
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
@@ -674,8 +678,20 @@ def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dic
     cw = remap_words(drop_words_in(clip_words(source_words, clip["start"], clip["end"]), fillers), ranges)
     if title is None:
         title = make_title(clip["text"]) if o["hook_title"] else ""
+        if o["clean"]:
+            title = clean_text(title or "")
+    if o["clean"]:
+        cw = clean_words(cw)
     style = apply_brand(STYLES.get(o["caption_style"], STYLES["bold"]), o["brand"])
     return ranges, fillers, cw, group_words(cw, 0.0), title, style
+
+
+def muted_spans(clip: dict, all_words: list[dict], o: dict) -> list[list[float]]:
+    """Source-time spans to silence (D-093). Always from the transcript, so editing a caption
+    doesn't bring the spoken word back."""
+    from clipmaker.profanity import mute_spans
+
+    return mute_spans(all_words, clip["start"], clip["end"]) if o["clean"] else []
 
 
 def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tuple, opts: dict) -> None:
@@ -693,6 +709,9 @@ def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tu
     clip["preview"] = preview_entry(
         track, off, ranges, cw, size, (vinfo.width, vinfo.height),
         preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else fit_margin) if o["captions"] else None)
+    muted = muted_spans(clip, words, o)
+    if muted:
+        clip["preview"]["muted"] = muted
     if fit:  # where the whole picture sits on the output frame
         clip["preview"]["fit"] = [fit.x, fit.y, fit.w, fit.h]
 
@@ -759,6 +778,10 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                                                opacity=brand.get("logo_opacity", 1.0))]
     if brand:
         clip["brand"] = {k: (Path(v).name if k in ("logo", "font_file") else v) for k, v in brand.items()}
+    muted = muted_spans(clip, all_words, o)
+    clip.pop("muted", None)
+    if muted:
+        clip["muted"] = muted
     t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,
                 plan.crop if plan else crop, subtitles=subs,
@@ -766,6 +789,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                 xy=plan.filter_xy(s0) if plan else None,
                 zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None,
                 overlays=overlays or None, size=(out_w, out_h), fit=fit,
+                mute=[[a - off, b - off] for a, b in muted],
                 fonts_dir=fonts_dir_for(brand, out_dir) if subs else None)
     clip["aspect"] = aspect
     clip["width"], clip["height"] = out_w, out_h

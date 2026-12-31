@@ -69,7 +69,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Clip length choice: Auto (15–60 s), Short 15–30, Medium 30–60, Long 60–90, in the web app and CLI (`--clip-length`, D-089)
 - [x] Score breakdown and the reason a clip was picked, on its card (D-090)
 - [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
-- [ ] Profanity: masked captions and muted audio, EN + HE, off by default
+- [x] Profanity: masked captions and muted audio, EN + HE, off by default: "Clean language", `--clean` (D-093)
 - [x] Blurred-background layout for screens and slides: "Full picture" in the web app, `--layout fit` in the CLI (D-091)
 - [ ] (Owner decision: audio leaves the server) Groq Whisper as an optional engine
 

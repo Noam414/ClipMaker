@@ -200,7 +200,8 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
                 ranges: list[list[float]] | None = None, xy: tuple[str, str] | None = None,
                 zoom: str | None = None, fps: float | None = None,
                 panels: list[Panel] | None = None, overlays: list[Overlay] | None = None,
-                size: tuple[int, int] = (OUT_W, OUT_H), fit: Crop | None = None) -> Path:
+                size: tuple[int, int] = (OUT_W, OUT_H), fit: Crop | None = None,
+                mute: list[list[float]] | None = None) -> Path:
     """Cut [start, end) from src with re-encoding (not keyframe-snapped).
 
     With several source-time `ranges` inside [start, end], only those parts are
@@ -209,6 +210,7 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
     `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
     `overlays` (colour emoji) are drawn last, on the output timeline.
+    `mute` lists source-time spans whose sound is silenced (clean language, D-093).
     The sound is brought to an even loudness (`loudness.py`).
     `size` is the output (width, height); `crop` must have the same aspect ratio, unless
     `fit` (`fit_box`) places the whole picture on a blurred background instead of cropping.
@@ -216,8 +218,11 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
     from clipmaker.loudness import gain_filter
+    from clipmaker.profanity import mute_filter
 
     loudness = gain_filter(src, start, ranges or [[start, end]])
+    silence = mute_filter(mute or [], start)
+    sound = ",".join(f for f in (silence, loudness) if f)
     if ranges and len(ranges) > 1:
         look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps, size=size)
         n = len(ranges)
@@ -226,7 +231,7 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
         for i, (a, b) in enumerate(ranges):
             a, b = a - start, b - start
             parts.append(f"[s{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
-            parts.append(f"[0:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+            parts.append(f"[0:a]{silence + "," if silence else ""}atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
             labels.append(f"[v{i}][a{i}]")
         vlabel = "base" if overlays else "vout"
         graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[{vlabel}]"
@@ -238,11 +243,11 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     elif overlays:
         look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels, size=size, fit=fit)
         graph = f"[0:v]{look}[base];" + overlay_graph("base", overlays)
-        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", *(["-af", loudness] if loudness else [])]
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", *(["-af", sound] if sound else [])]
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
                                                 panels=panels, size=size, fit=fit),
-                       *(["-af", loudness] if loudness else [])]
+                       *(["-af", sound] if sound else [])]
     images = overlay_inputs(overlays or [], fps)
     cmd = [
         ffmpeg, "-v", "error", "-y",
