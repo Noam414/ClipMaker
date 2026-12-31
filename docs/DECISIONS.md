@@ -12,6 +12,20 @@ Template:
 - How to reverse:
 ```
 
+## D-092: Faster VAD (speed item 6) looked at and not adopted (2026-12-31)
+- Decision: keep Silero VAD as sherpa-onnx runs it. `fast-silero-vad` 0.1.2 (Apache-2.0) ships no model: it has to be exported with PyTorch, plus a C++ build for its fastest mode, and it lists Linux and macOS only, while the owner runs on Windows.
+- Measured here: VAD on `long_talk` (655 s of audio) takes 1.25 s of wall time on 4 cores, 3.4 s of CPU. The package's own benchmark claims about 2.5x the C++ version, so the most it could save is about 0.75 s, once per video, and nothing for links whose audio is transcribed while it downloads (D-081). Its output was not compared with ours, since the package already failed on the points above.
+- TEN VAD was not tried: it gives different probabilities by design, so it can't meet the "identical chunks" rule.
+- How to reverse: `transcribe._vad_region` is the only place that runs a VAD.
+
+## D-091: "Full picture" layout: nothing cropped, blurred background (2026-12-31)
+- Decision: `layout="fit"` (web "Framing: Full picture", CLI `--layout fit`) shows the whole source picture, centred, over a darkened blurred copy that fills the frame. For screen recordings and slides, where cropping to 9:16 cuts off text. Works for all three shapes; a source that already has the output's shape is shown as is. Captions move under the picture when they would cover it. No face detection runs and there are no zoom punch-ins, since a zoom would push the edges of a slide out of the frame.
+- The blur runs at 1/8 size and is scaled back up. The in-page preview draws the same look with a 27-pixel-wide canvas and a CSS blur.
+- Alternatives considered: choosing this layout automatically for slides (needs a reliable slide detector; a wrong guess makes a talking head tiny); black or plain-colour bars (CLAUDE.md asks for none).
+- Known limits: small text on a 16:9 slide is still small on a phone, because the picture is 1080 px wide at most. On a square clip from a 4:3 source there is no room under the picture, so captions stay on top of it.
+- Eval: `fit_picture_error`, the mean difference (0-255) between the source frame and the picture in the clip.
+- How to reverse: remove "fit" from `pipeline.LAYOUTS`, the CLI and the page.
+
 ## D-090: Clip cards say why the clip was picked (2026-12-30)
 - Decision: up to three plain reasons per card ("Opens with a question", "Ends on a finished sentence"...), and the score's parts as labelled bars under "Score breakdown". `highlights.reasons` derives them from the clip's text and its stored `score_parts` when the page is drawn, so older projects get them too.
 - Alternatives considered: an LLM-written reason (needs a key, H-004, and can claim things nobody measured); storing the reasons in `clips.json` (they would go stale after a caption edit).

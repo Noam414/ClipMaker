@@ -38,6 +38,19 @@
       if (look.upper) line.style.textTransform = title.style.textTransform = "uppercase";
     }
 
+    // layout "fit": the whole picture sits still over a blurred copy, drawn on a tiny canvas
+    const canvas = d.fit && box.querySelector("canvas"), back = canvas && canvas.getContext("2d");
+    if (d.fit) {
+      const [x, y, w, h] = d.fit, [W, H] = d.size;
+      video.style.cssText += `;left:${100 * x / W}%;top:${100 * y / H}%;width:${100 * w / W}%;height:${100 * h / H}%`;
+      canvas.height = Math.round(canvas.width * H / W);
+    }
+    function drawBack() {
+      if (!back || video.readyState < 2) return;
+      const k = Math.max(canvas.width / srcW, canvas.height / srcH), w = srcW * k, h = srcH * k;
+      back.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    }
+
     let shown = null;
     function drawCaption(t) {
       const cur = lines.find(l => t >= l.start && t < l.end) || null;
@@ -65,10 +78,13 @@
     }
 
     function draw(t) {
-      const [x, y, w, h] = cropAt(d.crop_track, t);
-      video.style.width = `${100 * srcW / w}%`;
-      video.style.height = `${100 * srcH / h}%`;
-      video.style.transform = `translate(${-100 * x / srcW}%, ${-100 * y / srcH}%)`;
+      if (d.fit) drawBack();
+      else {
+        const [x, y, w, h] = cropAt(d.crop_track, t);
+        video.style.width = `${100 * srcW / w}%`;
+        video.style.height = `${100 * srcH / h}%`;
+        video.style.transform = `translate(${-100 * x / srcW}%, ${-100 * y / srcH}%)`;
+      }
       let out = 0;
       for (const [a, b] of ranges) out += Math.min(Math.max(t - a, 0), b - a);
       drawCaption(out);

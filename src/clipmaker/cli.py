@@ -213,8 +213,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--no-progress-bar", action="store_true", help="no progress bar at the bottom")
     parser.add_argument("--no-zoom", action="store_true", help="no zoom punch-ins on strong key words")
     parser.add_argument("--static-crop", action="store_true", help="centre crop instead of following the speaker")
-    parser.add_argument("--layout", choices=("single", "split"), default="single",
-                        help="split: two people who don't fit one crop are shown in stacked panels")
+    parser.add_argument("--layout", choices=("single", "split", "fit"), default="single",
+                        help="split: two people who don't fit one crop are shown in stacked panels; "
+                             "fit: the whole picture over a blurred background, for screens and slides")
     parser.add_argument("--aspect", choices=("9:16", "1:1", "16:9"), default="9:16",
                         help="output aspect ratio: 9:16 (1080x1920), 1:1 (1080x1080) or 16:9 (1920x1080)")
     brand_g = parser.add_argument_group("brand kit (D-036)")

@@ -371,7 +371,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         events.put(("located", clip, None))
 
     def plan(clip: dict) -> None:
-        if opts["reframe"] and not hasattr(local, "detector"):
+        if follows(opts) and not hasattr(local, "detector"):
             local.detector = FaceDetector()
         t0 = time.perf_counter()
         if video_source:  # sections mode: this clip's video only, starting at `off`
@@ -386,7 +386,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             locate(clip, src, off, vinfo)
             t1 = time.perf_counter()
         sampled = None
-        if opts["reframe"]:  # one decode for the scene cuts and the camera path's frames (D-082)
+        if follows(opts):  # one decode for the scene cuts and the camera path's frames (D-082)
             cuts, sampled = scan_clip(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height,
                                       info.duration, whole=bool(video_source))
             cuts = [round(t + off, 3) for t in cuts]
@@ -602,7 +602,14 @@ def emoji_overlays(events: list[dict]) -> list | None:
 
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
                   "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand")
-LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
+# split: two stacked panels when two people don't fit (D-032); fit: the whole picture over a
+# blurred copy of itself, for screens and slides (D-091)
+LAYOUTS = ("single", "split", "fit")
+
+
+def follows(opts: dict) -> bool:
+    """Whether the clips need a camera path, so face detection and sampled frames."""
+    return clip_options(opts)[0]["reframe"]
 
 
 def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
@@ -615,8 +622,10 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     o["brand"] = o["brand"] or {}
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
-    if aspect != "9:16" or o["layout"] not in LAYOUTS:
+    if o["layout"] not in LAYOUTS or (o["layout"] == "split" and aspect != "9:16"):
         o["layout"] = "single"  # the split panels are 9:8 halves of a 9:16 frame (D-032)
+    if o["layout"] == "fit":  # nothing is cropped: no camera, no face detection
+        o["reframe"] = False
     return o, aspect, output_size(aspect)
 
 
@@ -624,13 +633,26 @@ def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], 
               opts: dict, sampled: tuple | None = None) -> tuple:
     """(centred crop, camera plan or None) of a clip; needs its start/end, not its words."""
     from clipmaker.reframe import plan_reframe
-    from clipmaker.render import center_crop
+    from clipmaker.render import Crop, center_crop
 
     o, _, (out_w, out_h) = clip_options(opts)
-    crop = center_crop(vinfo.width, vinfo.height, out_w, out_h)
+    crop = Crop(0, 0, vinfo.width, vinfo.height) if o["layout"] == "fit" \
+        else center_crop(vinfo.width, vinfo.height, out_w, out_h)
     plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
                         [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled) if o["reframe"] else None
     return crop, plan
+
+
+def fit_layout(o: dict, vinfo, size: tuple[int, int]):
+    """(picture box or None, caption margin or None) of the "fit" layout for this source."""
+    from clipmaker.captions import STYLES, fit_margin_v
+    from clipmaker.render import fit_box
+
+    box = fit_box(vinfo.width, vinfo.height, *size) if o["layout"] == "fit" else None
+    if box is None:
+        return None, None
+    style = STYLES.get(o["caption_style"], STYLES["bold"])
+    return box, fit_margin_v(style, size[1], size[1] - box.y - box.h)
 
 
 def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dict,
@@ -663,13 +685,16 @@ def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tu
     o, _, size = clip_options(opts)
     crop, plan = planned
     split = bool(plan and plan.panels)
+    fit, fit_margin = fit_layout(o, vinfo, size)
     words = [w for seg in segments for w in seg["words"]]
     ranges, _, cw, caps, title, style = caption_plan(clip, words, segments, o)
-    clip["title"], clip["layout"] = title or "", "split" if split else "single"
+    clip["title"], clip["layout"] = title or "", "split" if split else "fit" if fit else "single"
     track = plan.track() if plan else [[clip["start"] - off, crop.x, crop.y, crop.w, crop.h]]
     clip["preview"] = preview_entry(
         track, off, ranges, cw, size, (vinfo.width, vinfo.height),
-        preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else None) if o["captions"] else None)
+        preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else fit_margin) if o["captions"] else None)
+    if fit:  # where the whole picture sits on the output frame
+        clip["preview"]["fit"] = [fit.x, fit.y, fit.w, fit.h]
 
 
 def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
@@ -695,13 +720,14 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
     t_render = time.perf_counter()
     split = bool(plan and plan.panels)
+    fit, fit_margin = fit_layout(o, vinfo, (out_w, out_h))
     subs = None
     zoom_expr = None
     overlays = None
     ranges, fillers, _, caps, title, style = caption_plan(clip, all_words, segments, o, words, title)
     if o["captions"]:
         ass_args = dict(style=style, keywords=o["keywords"], emoji=o["emoji"],
-                        title=title or None, margin_v=SPLIT_MARGIN_V if split else None,
+                        title=title or None, margin_v=SPLIT_MARGIN_V if split else fit_margin,
                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
         ass_path = Path(out_dir) / f"{Path(name).stem}.ass"
         events: list[dict] | None = [] if o["emoji"] and o["emoji_style"] == "color" else None
@@ -716,7 +742,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
             if o["emoji"] else None
         clip["title"] = title
         clip["progress_bar"] = o["progress_bar"]
-        windows = punch_ins(caps) if o["zoom"] and not split else []  # no zoom across the seam
+        windows = punch_ins(caps) if o["zoom"] and not split and not fit else []  # no zoom across the seam or off a slide
         zoom_expr = zoom_expression(windows)
         clip["punch_ins"] = [list(w) for w in windows]
         clip["punch_in_scale"] = PUNCH_IN_SCALE
@@ -739,7 +765,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                 ranges=[[a - off, b - off] for a, b in ranges],
                 xy=plan.filter_xy(s0) if plan else None,
                 zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None,
-                overlays=overlays or None, size=(out_w, out_h),
+                overlays=overlays or None, size=(out_w, out_h), fit=fit,
                 fonts_dir=fonts_dir_for(brand, out_dir) if subs else None)
     clip["aspect"] = aspect
     clip["width"], clip["height"] = out_w, out_h
@@ -753,7 +779,9 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
     clip["crop_track"] = [[round(row[0] + off, 3), *row[1:]] for row in track]
     clip["reframe"] = f"follow-{plan.axis}:{plan.source}" if plan and plan.axis else "static"
-    clip["layout"] = "split" if split else "single"
+    clip["layout"] = "split" if split else "fit" if fit else "single"
+    if fit:
+        clip["fit_box"] = [fit.x, fit.y, fit.w, fit.h]
     if split:  # one source-time crop track per panel, top to bottom
         clip["panel_tracks"] = [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
     return clip

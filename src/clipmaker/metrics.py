@@ -221,6 +221,25 @@ def check_output(path: Path, size: tuple[int, int] = (1080, 1920)) -> dict:
     return {"valid": not problems, "reason": ", ".join(problems) or None, "duration": round(info.duration, 2)}
 
 
+def fit_picture_error(src: Path, out: Path, clip: dict, t: float = 1.0) -> float:
+    """Layout "fit" (D-091): mean absolute difference (0-255) between the source frame shown
+    `t` seconds into the clip and the picture inside `clip["fit_box"]`. A cropped, stretched or
+    misplaced picture scores high; the same picture scores a few units (compression)."""
+    import numpy as np
+
+    x, y, w, h = clip["fit_box"]
+
+    def grab(path: Path, at: float, vf: str):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(path), "-frames:v", "1",
+                              "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                             capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).astype(int)
+
+    shown = grab(out, t, f"crop={w}:{h}:{x}:{y}")
+    want = grab(src, clip["kept_ranges"][0][0] + t, f"scale={w}:{h}:flags=bicubic")
+    return float(np.abs(shown - want).mean())
+
+
 def contact_sheet(clip: Path, out_png: Path, tiles: int = 6) -> bool:
     from clipmaker.media import probe
 
@@ -377,7 +396,7 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
 def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
             "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
-            "split_faces_inside_rate", "aspect_valid_rate", "aspect_face_inside_rate",
+            "split_faces_inside_rate", "fit_picture_error", "aspect_valid_rate", "aspect_face_inside_rate",
             "clip_caption_wer", "camera_still_share", "loudness_error_db"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),

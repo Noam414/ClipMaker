@@ -24,7 +24,7 @@
       {% if job and job.status == "done" %}
       <h1>{% if clips %}🎉 {{ n - nfail }} clip{{ "" if n - nfail == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
       <p>{% if clips %}Sorted best first. {{ {"9:16": "Tall 9:16", "1:1": "Square 1:1", "16:9": "Wide 16:9"}.get(opts.get("aspect", "9:16"), opts.get("aspect")) }},
-         {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
+         {{ {"split": "split screen for two people", "fit": "full picture on a blurred background"}.get(opts.get("layout"), "following the speaker") }}.{% endif %}
         {% if nfail %}<span class="err" id="failed">⚠️ {{ nfail }} clip{{ "" if nfail == 1 else "s" }} couldn't be made. The others are fine; the reason is on {{ "its" if nfail == 1 else "each" }} card.</span>{% endif %}
         {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
         {% if opts.get("clip_length_fallback") %}<span class="scan" id="length-fallback">📏 No good cut of the length you picked, so these clips are 15–60 s.</span>{% endif %}
@@ -67,7 +67,8 @@
       {% if c.file %}<video controls preload="metadata" playsinline{% if c.data.get("width") and c.data.get("height") %} style="aspect-ratio: {{ c.data["width"] }} / {{ c.data["height"] }}"{% endif %} src="/media/{{ project.id }}/{{ c.file }}"></video>
       {% elif c.data.get("error") %}<div class="clip-failed" role="alert"><p>⚠️ This clip couldn't be made.</p><p class="why" dir="auto">{{ c.data["error"] }}</p></div>
       {% elif c.data.get("preview") %}{% set pv = c.data["preview"] %}
-      <div class="preview" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
+      <div class="preview{% if pv.get("fit") %} fit{% endif %}" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
+        {% if pv.get("fit") %}<canvas width="27" height="48" aria-hidden="true"></canvas>{% endif %}
         <video preload="metadata" playsinline src="/media/{{ project.id }}/preview/{{ c.id }}"></video>
         <div class="pv-title" dir="auto" hidden>{{ c.title }}</div>
         <div class="pv-line" dir="auto"></div>

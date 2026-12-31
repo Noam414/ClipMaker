@@ -195,6 +195,18 @@ def fit_style(st: Style, height: int) -> Style:
                    shadow=round(st.shadow * fk, 1), margin_v=int(round(st.margin_v * k)))
 
 
+def fit_margin_v(style: Style, height: int, band: int) -> int | None:
+    """Bottom margin that puts captions just under the picture in the "fit" layout (D-091),
+    in the `band` px below it, with room for two lines; None = keep the style's margin
+    (captions already clear the picture, or the band is too thin to hold them)."""
+    st = fit_style(style, height)
+    margin = band - int(2.3 * st.font_size)
+    if margin >= st.margin_v or margin < 2 * PROGRESS_H:
+        return None
+    # `fit_style` scales margins down on shorter frames, so undo that here
+    return int(round(margin * max(1.0, FULL_H / height)))
+
+
 def _title_y(height: int) -> int:
     return TITLE_Y if height >= FULL_H else int(round(TITLE_Y * height / FULL_H))
 

@@ -69,6 +69,24 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
     return m
 
 
+def _fit_metrics(name: str, gt: dict) -> dict:
+    """Layout "fit" (D-091) on one clip: how far the shown picture is from the source's."""
+    from clipmaker.metrics import fit_picture_error
+
+    out = RESULTS / "clips" / f"{name}_fit"
+    try:
+        c = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), max_clips=1, layout="fit")["clips"][0]
+        contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_fit" / f"{c['id']}.png")
+        ok = check_output(out / c["file"])["valid"] and c["layout"] == "fit"
+        # an invalid file counts as a completely wrong picture
+        m = {"fit_picture_error": round(fit_picture_error(FIXTURES / gt["file"], out / c["file"], c), 2) if ok else 255.0}
+    except Exception as exc:
+        print(f"{name} (fit): {type(exc).__name__}: {exc}", flush=True)
+        m = {"fit_picture_error": 255.0}
+    print(f"{name} (fit): {json.dumps(m)}", flush=True)
+    return m
+
+
 PRESCAN_FIXTURE = "long_talk"
 CAPTIONS_FIXTURE = "long_talk"  # D-076
 REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
@@ -242,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name} (split): split_faces_inside_rate={rate}", flush=True)
         if name == ASPECT_FIXTURE and not error:
             per_fixture[name]["metrics"].update(_aspect_metrics(name, gt))
+            per_fixture[name]["metrics"].update(_fit_metrics(name, gt))
 
     audio: dict[str, dict] = {}
     for name, gt in manifest.get("audio_fixtures", {}).items():

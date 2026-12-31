@@ -49,7 +49,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [x] 3. Cap x264 threads per parallel encode: measured, not kept. 2 threads gave 1.8 % on all clips and 2.4 % on the first MP4, under the 3 % bar (D-088)
   - [x] 4. libass startup: measured, not built. ~5 ms per clip to win (D-088)
   - [x] 5. Refine all clips in one batch: measured, not built. All clips 9.6 → 8.8 s, but the first one waits 3.2 → 8.8 s and the text changes on some clips (D-088)
-  - [ ] 6. Faster VAD with identical chunks (fast-silero-vad; TEN VAD only if identical)
+  - [x] 6. Faster VAD: looked at, not adopted; VAD is only 1.25 s on an 11-min video and the package ships no model (D-092)
   - [ ] 7. ARM server: onnxruntime/KleidiAI and CTranslate2 backends, measured in the CI ARM job
   - [ ] 8. Research: Moonshine v2 streaming models (adopt only if faster and as accurate)
   - [ ] 9. Re-check D-072's Moonshine tiny for picking clips; back to base if selection is worse anywhere
@@ -70,7 +70,7 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [x] Score breakdown and the reason a clip was picked, on its card (D-090)
 - [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
 - [ ] Profanity: masked captions and muted audio, EN + HE, off by default
-- [ ] Blurred-background layout for screens and slides
+- [x] Blurred-background layout for screens and slides: "Full picture" in the web app, `--layout fit` in the CLI (D-091)
 - [ ] (Owner decision: audio leaves the server) Groq Whisper as an optional engine
 
 ## M0: Foundation
