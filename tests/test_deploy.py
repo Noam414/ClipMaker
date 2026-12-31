@@ -1,6 +1,7 @@
 """M7 deploy kit (deploy/oracle/, D-028): database backups, setup helpers, config files."""
 from __future__ import annotations
 
+import os
 import gzip
 import shutil
 import sqlite3
@@ -148,19 +149,22 @@ def test_setup_script_is_clean_bash():
 def test_compose_file(tmp_path):
     text = (KIT / "compose.yml").read_text()
     # only Caddy is published; the app and the PO-token server stay on the internal network
-    assert text.count('"80:80"') == 1 and "8000:8000" not in text and "4416:4416" not in text
+    assert text.count('"${CLIPMAKER_HTTP_PORT:-80}:80"') == 1 and "8000:8000" not in text and "4416:4416" not in text
     assert "CLIPMAKER_YTDLP_POT_URL: http://pot:4416" in text
     assert "reverse_proxy clipmaker:8000" in (KIT / "Caddyfile").read_text()
     if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode if shutil.which("docker") else 1:
         pytest.skip("docker compose not available")
     out = subprocess.run(["docker", "compose", "-f", str(KIT / "compose.yml"), "config", "--format", "json"],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, check=True,
+                         env={k: v for k, v in os.environ.items() if not k.startswith("CLIPMAKER_")}).stdout
     import json
 
     cfg = json.loads(out)
     assert set(cfg["services"]) == {"clipmaker", "pot", "caddy"}
     assert cfg["services"]["clipmaker"]["build"]["args"]["WITH_YOUTUBE"] == "1"
-    assert "ports" not in cfg["services"]["clipmaker"]
+    assert "ports" not in cfg["services"]["clipmaker"] and "ports" not in cfg["services"]["pot"]
+    # a public site needs exactly these (HTTPS certificates too); only CI overrides them
+    assert {(p["published"], p["target"]) for p in cfg["services"]["caddy"]["ports"]} == {("80", 80), ("443", 443)}
 
 
 def test_old_two_worker_default_becomes_auto(tmp_path):
