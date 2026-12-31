@@ -99,13 +99,16 @@ jobs:
     env:
       CLIPMAKER_DOMAIN: localhost
       CLIPMAKER_DATA_PATH: ${{ github.workspace }}/srvdata
+      # GitHub's machines sometimes have 443 taken already
+      CLIPMAKER_HTTP_PORT: 18080
+      CLIPMAKER_HTTPS_PORT: 18443
     steps:
       - uses: actions/checkout@v4
       - name: Start the production stack
         run: docker compose -f deploy/oracle/compose.yml up -d --build
       - name: HTTPS health check through Caddy
         run: |
-          for i in $(seq 1 40); do curl -fsk https://localhost/api/health && exit 0; sleep 3; done
+          for i in $(seq 1 40); do curl -fsk https://localhost:18443/api/health && exit 0; sleep 3; done
           docker compose -f deploy/oracle/compose.yml logs --tail 50; exit 1
       - name: YouTube setup inside the container (Node, plugin, PO-token server)
         run: docker compose -f deploy/oracle/compose.yml exec -T clipmaker clipmaker platform-check
