@@ -649,7 +649,8 @@ def main() -> None:
             "width": 1920, "height": 1080, "speech_segments": segs, "dead_air": dead,
             "scene_cuts": [],
             "face_box_size": list(GAMING_FACE),
-            "face_track": track,
+            # not "face_track": the default layout may follow either face in the picture
+            "facecam_track": track,
             "facecam_box": list(GAMING_CAM),
             "notes": "Layout 'gaming' should show the facecam (and none of the game around it) on top "
                      "and the game below. The face of the character in the game is a decoy.",

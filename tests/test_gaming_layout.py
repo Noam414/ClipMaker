@@ -135,7 +135,7 @@ def test_gaming_stream_fixture(manifest, tmp_path):
                         on_preview=lambda c: previews.append(json.loads(json.dumps(c))))["clips"][0]
     assert clip["layout"] == "gaming" and clip["punch_ins"] == []
     assert check_output(tmp_path / clip["file"])["valid"]
-    assert face_inside_rate([clip], gt["face_track"], gt["face_box_size"]) == 1.0
+    assert face_inside_rate([clip], gt["facecam_track"], gt["face_box_size"]) == 1.0
     assert facecam_purity([clip], gt["facecam_box"]) == 1.0
     assert [p["height"] for p in previews[0]["preview"]["panels"]] == [720, 1200]
     assert [p["track"] for p in previews[0]["preview"]["panels"]] == clip["panel_tracks"]

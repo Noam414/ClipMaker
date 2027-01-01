@@ -99,7 +99,7 @@ def _gaming_metrics(name: str, gt: dict) -> dict:
         c = clips[0]
         contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_gaming" / f"{c['id']}.png")
         if check_output(out / c["file"])["valid"] and c["layout"] == "gaming":
-            m = {"gaming_face_inside_rate": round(face_inside_rate(clips, gt["face_track"], gt["face_box_size"]), 4),
+            m = {"gaming_face_inside_rate": round(face_inside_rate(clips, gt["facecam_track"], gt["face_box_size"]), 4),
                  "facecam_purity": round(facecam_purity(clips, gt["facecam_box"]), 4)}
     except Exception as exc:
         print(f"{name} (gaming): {type(exc).__name__}: {exc}", flush=True)
@@ -235,6 +235,11 @@ def _audio_metrics(name: str, gt: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     # measure the real transcription every run: the speed metric would drop on a cache hit (D-035)
     os.environ["CLIPMAKER_TRANSCRIPT_CACHE_HOURS"] = "0"
+    from clipmaker.refine import available
+
+    if not available():
+        print("WARNING: faster-whisper is missing (pip install -e \".[refine]\"): captions and clip choice "
+              "come from other models, so the numbers can't be compared with earlier runs", flush=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", action="append", help="fixture name (repeatable)")
     parser.add_argument("--no-history", action="store_true", help="don't append to history.jsonl")
