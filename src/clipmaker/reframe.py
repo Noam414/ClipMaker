@@ -232,7 +232,8 @@ def pick_speaker(activity: list[np.ndarray], fps: float = SAMPLE_FPS, window_s: 
 
 def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = None,
                     info: dict | None = None, crop_frac: float = 9 / 16 * 9 / 16,
-                    voices: Callable[[], list[int | None]] | None = None) -> list[Box | None]:
+                    voices: Callable[[], list[int | None]] | None = None,
+                    faces: list[list[Box]] | None = None) -> list[Box | None]:
     """One subject box per frame (analysis pixels), or None where nothing was found.
 
     Sets `info["source"]` ("face", "speakers", "group" or "skin") and, when following
@@ -241,10 +242,12 @@ def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = No
     `voices`, when given, returns a voice label per sample (or None in pauses, D-037); it is
     only called when following the active speaker, and the voices then decide who talks
     wherever they can be linked to a face (`info["audio"]` is True).
+    `faces`: the faces in each frame, if the caller already ran the detector.
     """
     info = {} if info is None else info
     info["switches"] = []
-    faces = [detector.detect(f) if detector else [] for f in frames]
+    if faces is None:
+        faces = [detector.detect(f) if detector else [] for f in frames]
     found = sum(1 for x in faces if x)
     if not frames or found / len(frames) < FACE_MIN_SHARE:
         info["source"] = "skin"
@@ -489,10 +492,12 @@ class Reframe:
     axis: str                        # "x", "y" or "" (static)
     source: str = "none"             # "face", "speakers" (+"+voice", D-037), "group", "skin" or "none"; "+detail" = sampled at DETAIL_W (D-066)
     panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
+    out_h: int = OUT_H // 2          # of a panel: its height on the output frame
+    name: str = "split"              # of the layout, when there are panels ("split" or "gaming")
 
     @property
     def layout(self) -> str:
-        return "split" if self.panels else "single"
+        return self.name if self.panels else "single"
 
     def track(self) -> list[list[float]]:
         """clips.json crop_track: [[t, x, y, w, h], ...] in source time."""
@@ -508,9 +513,9 @@ class Reframe:
         expr = f"'{crop_expression(self.keys, t0)}'"
         return (expr, str(self.crop.y)) if self.axis == "x" else (str(self.crop.x), expr)
 
-    def panel_filters(self, t0: float) -> list[tuple[Crop, tuple[str, str]]]:
-        """render_clip `panels`: (crop, x/y expressions) per panel, top to bottom."""
-        return [(p.crop, p.filter_xy(t0)) for p in self.panels]
+    def panel_filters(self, t0: float) -> list[tuple[Crop, tuple[str, str], int]]:
+        """render_clip `panels`: (crop, x/y expressions, output height) per panel, top to bottom."""
+        return [(p.crop, p.filter_xy(t0), p.out_h) for p in self.panels]
 
 
 def _path_keys(start: float, end: float, times: list[float], offs: list[float],
@@ -580,6 +585,8 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
 
     `layout="split"`: if two people are found who don't fit one crop, show both in
     stacked panels (`Reframe.panels`); otherwise the usual single crop.
+    `layout="gaming"` (D-094): the facecam over the game. Without a facecam, the single crop,
+    which then only follows real faces (skin-coloured blobs in a game mean nothing).
     `sampled`: this range's `sample_frames`, when `scan_clip` already has them."""
     axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
     if not axis:
@@ -591,6 +598,14 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         info["detail"] = True
     if not frames:
         return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
+    faces = None
+    if layout == "gaming" and axis == "x":
+        from clipmaker.facecam import find_facecam, gaming_plan
+
+        faces = [detector.detect(f) if detector else [] for f in frames]
+        cam = find_facecam(frames, faces, scale, src_w, src_h)
+        if cam:
+            return gaming_plan(cam, src_w, src_h, start)
     frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
     voices = None
     if audio_speakers:
@@ -599,7 +614,9 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         if speakers.enabled():
             def voices() -> list[int | None]:
                 return speakers.voice_at(speakers.diarize(src, start, end), times)
-    boxes = detect_subjects(frames, detector, info, crop_frac=frac, voices=voices)
+    boxes = detect_subjects(frames, detector, info, crop_frac=frac, voices=voices, faces=faces)
+    if layout == "gaming" and info["source"] == "skin":
+        return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
     scene_cuts = sorted(c for c in cuts if start < c < end)
     if layout == "split" and info.get("source") == "speakers" and axis == "x":
         panels = split_panels(info["tracks"], times, scale, src_w, src_h, start, end, scene_cuts)

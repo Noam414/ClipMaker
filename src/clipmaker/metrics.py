@@ -240,6 +240,23 @@ def fit_picture_error(src: Path, out: Path, clip: dict, t: float = 1.0) -> float
     return float(np.abs(shown - want).mean())
 
 
+def facecam_purity(clips: list[dict], cam: list[float] | None) -> float | None:
+    """Layout "gaming" (D-094): mean share of the top panel's picture that is really the
+    facecam `cam` (x, y, w, h), not the game around it. A clip without the layout counts 0."""
+    if not clips or not cam:
+        return None
+    shares = []
+    for c in clips:
+        if c.get("layout") != "gaming":
+            shares.append(0.0)
+            continue
+        _, x, y, w, h = c["panel_tracks"][0][0]
+        iw = min(x + w, cam[0] + cam[2]) - max(x, cam[0])
+        ih = min(y + h, cam[1] + cam[3]) - max(y, cam[1])
+        shares.append(max(iw, 0) * max(ih, 0) / (w * h))
+    return sum(shares) / len(shares)
+
+
 def contact_sheet(clip: Path, out_png: Path, tiles: int = 6) -> bool:
     from clipmaker.media import probe
 
@@ -396,7 +413,8 @@ def score_fixture(gt: dict, result: dict | None, out_dir: Path, elapsed: float,
 def aggregate(per_fixture: dict[str, dict]) -> dict:
     keys = ["wer", "boundary_accuracy", "hook_start_rate", "dead_air_remaining_s", "face_inside_rate",
             "scene_cut_precision", "scene_cut_recall", "valid_output_rate", "seconds_per_input_minute",
-            "split_faces_inside_rate", "fit_picture_error", "aspect_valid_rate", "aspect_face_inside_rate",
+            "split_faces_inside_rate", "fit_picture_error", "gaming_face_inside_rate", "facecam_purity",
+            "aspect_valid_rate", "aspect_face_inside_rate",
             "clip_caption_wer", "camera_still_share", "loudness_error_db"]
     summary: dict = {"fixtures": len(per_fixture),
                      "clip_count": sum(r["metrics"]["clip_count"] for r in per_fixture.values()),

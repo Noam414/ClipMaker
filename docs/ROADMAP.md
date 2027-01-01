@@ -63,7 +63,8 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] Hype curve from YouTube live-chat replay + loudness: picks the pre-scan windows and adds to the ranking
 - [ ] LLM picks clips from the whole transcript, with first/last-word quote matching (needs a key, H-004)
 - [ ] Twitch viewer clips as a ranking signal (needs a free Twitch developer app)
-- [ ] Gaming split layout: facecam on top, game below
+- [x] Gaming split layout: facecam on top, game below (`--layout gaming`, "Gaming" in the web app, D-094)
+- [ ] Gaming layout, part 2: remember the facecam's place for the whole video, so a clip where the face is hidden or turned away still gets it; check on a real stream
 - [x] Even loudness on every clip: about 7 dB too quiet before, within 1-3 dB of -14 LUFS now (D-083)
 - [x] Camera like an editor: stands still, short eased moves, cuts instead of long pans; same `face_inside_rate` (D-084)
 - [x] Clip length choice: Auto (15–60 s), Short 15–30, Medium 30–60, Long 60–90, in the web app and CLI (`--clip-length`, D-089)

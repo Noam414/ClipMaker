@@ -607,7 +607,9 @@ RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "ke
                   "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand", "clean")
 # split: two stacked panels when two people don't fit (D-032); fit: the whole picture over a
 # blurred copy of itself, for screens and slides (D-091)
-LAYOUTS = ("single", "split", "fit")
+# gaming: the streamer's facecam over the game (D-094)
+LAYOUTS = ("single", "split", "fit", "gaming")
+PANEL_LAYOUTS = ("split", "gaming")
 
 
 def follows(opts: dict) -> bool:
@@ -625,8 +627,8 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     o["brand"] = o["brand"] or {}
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
-    if o["layout"] not in LAYOUTS or (o["layout"] == "split" and aspect != "9:16"):
-        o["layout"] = "single"  # the split panels are 9:8 halves of a 9:16 frame (D-032)
+    if o["layout"] not in LAYOUTS or (o["layout"] in PANEL_LAYOUTS and aspect != "9:16"):
+        o["layout"] = "single"  # the panels are parts of a 9:16 frame (D-032)
     if o["layout"] == "fit":  # nothing is cropped: no camera, no face detection
         o["reframe"] = False
     return o, aspect, output_size(aspect)
@@ -644,6 +646,20 @@ def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], 
     plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
                         [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled) if o["reframe"] else None
     return crop, plan
+
+
+def panel_text(plan) -> tuple[int | None, int | None]:
+    """(caption margin, title top) for stacked panels; None = the usual place."""
+    from clipmaker.captions import GAMING_TITLE_Y, SPLIT_MARGIN_V
+
+    if not plan or not plan.panels:
+        return None, None
+    return (None, GAMING_TITLE_Y) if plan.layout == "gaming" else (SPLIT_MARGIN_V, None)
+
+
+def panel_tracks(plan, off: float) -> list[list[list[float]]]:
+    """One source-time crop track per panel, top to bottom."""
+    return [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
 
 
 def fit_layout(o: dict, vinfo, size: tuple[int, int]):
@@ -696,24 +712,28 @@ def muted_spans(clip: dict, all_words: list[dict], o: dict) -> list[list[float]]
 
 def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tuple, opts: dict) -> None:
     """Fill in `clip["preview"]` (and title, layout): what the page plays before the MP4 exists."""
-    from clipmaker.captions import SPLIT_MARGIN_V, preview_captions
+    from clipmaker.captions import preview_captions
 
     o, _, size = clip_options(opts)
     crop, plan = planned
     split = bool(plan and plan.panels)
     fit, fit_margin = fit_layout(o, vinfo, size)
+    panel_margin, title_y = panel_text(plan)
     words = [w for seg in segments for w in seg["words"]]
     ranges, _, cw, caps, title, style = caption_plan(clip, words, segments, o)
-    clip["title"], clip["layout"] = title or "", "split" if split else "fit" if fit else "single"
+    clip["title"], clip["layout"] = title or "", plan.layout if split else "fit" if fit else "single"
     track = plan.track() if plan else [[clip["start"] - off, crop.x, crop.y, crop.w, crop.h]]
     clip["preview"] = preview_entry(
         track, off, ranges, cw, size, (vinfo.width, vinfo.height),
-        preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else fit_margin) if o["captions"] else None)
+        preview_captions(caps, style, *size, panel_margin if split else fit_margin, title_y) if o["captions"] else None)
     muted = muted_spans(clip, words, o)
     if muted:
         clip["preview"]["muted"] = muted
     if fit:  # where the whole picture sits on the output frame
         clip["preview"]["fit"] = [fit.x, fit.y, fit.w, fit.h]
+    if split:
+        clip["preview"]["panels"] = [{"height": p.out_h, "track": t}
+                                     for p, t in zip(plan.panels, panel_tracks(plan, off))]
 
 
 def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
@@ -726,7 +746,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     captions (edited text, source times) and `title` the automatic hook title. `planned` is
     `plan_clip`'s result when the camera path is already known (M10)."""
     from clipmaker.brand import fonts_dir_for, logo_box
-    from clipmaker.captions import SPLIT_MARGIN_V, caption_keywords, write_ass
+    from clipmaker.captions import caption_keywords, write_ass
     from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
     from clipmaker.render import render_clip
     from clipmaker.trim import output_duration
@@ -740,13 +760,14 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     t_render = time.perf_counter()
     split = bool(plan and plan.panels)
     fit, fit_margin = fit_layout(o, vinfo, (out_w, out_h))
+    panel_margin, title_y = panel_text(plan)
     subs = None
     zoom_expr = None
     overlays = None
     ranges, fillers, _, caps, title, style = caption_plan(clip, all_words, segments, o, words, title)
     if o["captions"]:
         ass_args = dict(style=style, keywords=o["keywords"], emoji=o["emoji"],
-                        title=title or None, margin_v=SPLIT_MARGIN_V if split else fit_margin,
+                        title=title or None, margin_v=panel_margin if split else fit_margin, title_y=title_y,
                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
         ass_path = Path(out_dir) / f"{Path(name).stem}.ass"
         events: list[dict] | None = [] if o["emoji"] and o["emoji_style"] == "color" else None
@@ -803,9 +824,9 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
     clip["crop_track"] = [[round(row[0] + off, 3), *row[1:]] for row in track]
     clip["reframe"] = f"follow-{plan.axis}:{plan.source}" if plan and plan.axis else "static"
-    clip["layout"] = "split" if split else "fit" if fit else "single"
+    clip["layout"] = plan.layout if split else "fit" if fit else "single"
     if fit:
         clip["fit_box"] = [fit.x, fit.y, fit.w, fit.h]
-    if split:  # one source-time crop track per panel, top to bottom
-        clip["panel_tracks"] = [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
+    if split:
+        clip["panel_tracks"] = panel_tracks(plan, off)
     return clip

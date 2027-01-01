@@ -12,6 +12,16 @@ Template:
 - How to reverse:
 ```
 
+## D-094: Gaming layout: facecam on top, game below (2027-01-01)
+- Decision: `layout="gaming"` (web "Framing: Gaming", CLI `--layout gaming`, 9:16 only) stacks the streamer's facecam (1080x720) over the middle of the game (1080x1200). `facecam.py` finds the facecam per clip: a small face that stays in place, off centre, in at least 40 % of the samples. Its frame is the clearest rectangle of colour steps around the face that keep their sign over time: moving game textures average out, an overlay's border doesn't. With no frame found, the crop is 2.2 face heights tall around the face. The game crop moves up to 10 % of the width to keep the facecam from showing twice.
+- No facecam found: the usual single crop, following a real face only; skin-coloured blobs in a game are ignored.
+- The title card sits just under the seam, so it doesn't cover the face. No zoom punch-ins (they would cross the seam).
+- The in-page preview now draws stacked panels on a canvas. Before, it showed only the top panel of a split-screen clip, stretched.
+- Alternatives considered: turning the layout on automatically (a wrong guess spoils ordinary videos; the user knows it's a game); a trained overlay detector (no suitable model with a clear license, and the border is easy to find without one); following the action in the game (most games keep it in the middle).
+- Known limits: checked only on a synthetic stream. The facecam is fixed for a clip, so a scene switch inside the clip (game to full-screen camera) shows the wrong region. Each clip looks for the facecam on its own (ROADMAP, part 2).
+- Eval: fixture `gaming_stream`; `gaming_face_inside_rate` (the streamer's face inside the top panel) and `facecam_purity` (share of the top panel that is the facecam, not the game).
+- How to reverse: remove "gaming" from `pipeline.LAYOUTS`, the CLI and the page.
+
 ## D-093: Clean language, off by default (2026-12-31)
 - Decision: option `clean` (web "Clean language", CLI `--clean`). Strong swear words and slurs in English and Hebrew are masked in the captions and the automatic hook title (the first letter stays), and silenced in the sound; the in-page preview does both too. The lists are in `profanity.py`. They are matched on whole words, with Hebrew prefixes, vowel points and the two-word "כוס אמק" handled.
 - Ordinary insults ("idiot", "אידיוט") and words with a common harmless meaning ("זין", "כוס" alone, "Dick") are left alone: the old project's lists flagged them and were annoying (OLD_PROJECT_LESSONS.md).

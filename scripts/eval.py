@@ -87,6 +87,26 @@ def _fit_metrics(name: str, gt: dict) -> dict:
     return m
 
 
+def _gaming_metrics(name: str, gt: dict) -> dict:
+    """Layout "gaming" (D-094) on one clip: the streamer's face inside the top panel, and how
+    much of that panel is really the facecam."""
+    from clipmaker.metrics import facecam_purity
+
+    out = RESULTS / "clips" / f"{name}_gaming"
+    m = {"gaming_face_inside_rate": 0.0, "facecam_purity": 0.0}
+    try:
+        clips = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), max_clips=1, layout="gaming")["clips"]
+        c = clips[0]
+        contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_gaming" / f"{c['id']}.png")
+        if check_output(out / c["file"])["valid"] and c["layout"] == "gaming":
+            m = {"gaming_face_inside_rate": round(face_inside_rate(clips, gt["face_track"], gt["face_box_size"]), 4),
+                 "facecam_purity": round(facecam_purity(clips, gt["facecam_box"]), 4)}
+    except Exception as exc:
+        print(f"{name} (gaming): {type(exc).__name__}: {exc}", flush=True)
+    print(f"{name} (gaming): {json.dumps(m)}", flush=True)
+    return m
+
+
 PRESCAN_FIXTURE = "long_talk"
 CAPTIONS_FIXTURE = "long_talk"  # D-076
 REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
@@ -258,6 +278,8 @@ def main(argv: list[str] | None = None) -> int:
                 rate, per_fixture[name]["error"] = None, f"split: {type(exc).__name__}: {exc}"
             per_fixture[name]["metrics"]["split_faces_inside_rate"] = None if rate is None else round(rate, 4)
             print(f"{name} (split): split_faces_inside_rate={rate}", flush=True)
+        if gt.get("facecam_box") and not error:
+            per_fixture[name]["metrics"].update(_gaming_metrics(name, gt))
         if name == ASPECT_FIXTURE and not error:
             per_fixture[name]["metrics"].update(_aspect_metrics(name, gt))
             per_fixture[name]["metrics"].update(_fit_metrics(name, gt))

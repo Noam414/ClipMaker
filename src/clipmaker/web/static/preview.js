@@ -51,6 +51,19 @@
       back.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
     }
 
+    // stacked panels (split screen, gaming): each is drawn on a canvas that covers the video
+    const stage = d.panels && box.querySelector("canvas"), paint = stage && stage.getContext("2d");
+    function drawPanels(t) {
+      if (video.readyState < 2) return;
+      const k = stage.width / d.size[0];
+      let top = 0;
+      for (const p of d.panels) {
+        const [x, y, w, h] = cropAt(p.track, t);
+        paint.drawImage(video, x, y, w, h, 0, top * k, stage.width, p.height * k);
+        top += p.height;
+      }
+    }
+
     let shown = null;
     function drawCaption(t) {
       const cur = lines.find(l => t >= l.start && t < l.end) || null;
@@ -79,6 +92,7 @@
 
     function draw(t) {
       if (d.fit) drawBack();
+      else if (d.panels) drawPanels(t);
       else {
         const [x, y, w, h] = cropAt(d.crop_track, t);
         video.style.width = `${100 * srcW / w}%`;

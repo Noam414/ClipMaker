@@ -80,7 +80,7 @@ fieldset.choices { border: 0; padding: 0; margin: 0; min-width: 0; }
 fieldset.choices > legend { font-weight: 700; font-size: 14px; padding: 0; margin: 0 0 8px; }
 fieldset.choices + fieldset.choices { margin-top: 16px; }
 .opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.opts.caps, .opts.two { grid-template-columns: 1fr 1fr; }
+.opts.caps, .opts.two, .opts.pairs { grid-template-columns: 1fr 1fr; }
 .opts label { position: relative; }
 .opts input, .pill-check input { position: absolute; opacity: 0; }
 .opts span { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 2.5px solid var(--ink); border-radius: 12px; padding: 10px 6px;
@@ -158,6 +158,9 @@ main.project { max-width: 1180px; margin: 0 auto; padding: 16px 24px; }
 .phead span.err { display: block; }
 .clip .preview video { position: absolute; top: 0; left: 0; max-width: none; aspect-ratio: auto; object-fit: fill; border: 0; border-radius: 0; transform-origin: 0 0; will-change: transform; }
 .preview canvas { position: absolute; inset: -6%; width: 112%; height: 112%; filter: blur(12px) brightness(.6); }
+.preview.panels canvas { inset: 0; width: 100%; height: 100%; filter: none; }
+.preview.panels { isolation: isolate; }
+.clip .preview.panels video { width: 100%; height: 100%; z-index: -1; } /* behind the canvas that draws it */
 .pv-line, .pv-title { position: absolute; left: 4%; right: 4%; text-align: center; font-weight: 800; line-height: 1.2; word-spacing: .12em; pointer-events: none; }
 .pv-line > span > span { display: inline-block; }
 .pv-title { width: fit-content; max-width: 86%; margin: 0 auto; padding: .15em .4em; color: #101010; }

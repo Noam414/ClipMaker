@@ -46,16 +46,17 @@ def crop_filter(crop: Crop, xy: tuple[str, str] | None = None) -> str:
     return f"crop={crop.w}:{crop.h}:{x}:{y}"
 
 
-Panel = tuple[Crop, tuple[str, str] | None]
+Panel = tuple  # (crop, x/y expressions or None[, height on the output frame])
 
 
 def panels_filter(panels: list[Panel]) -> str:
     """Split screen (D-032): crop each panel from the same input, scale it to a 1080-wide
-    strip of equal height and stack the strips top to bottom into the 1080x1920 frame."""
+    strip (of equal height, unless the panel says its own, D-094) and stack the strips top to
+    bottom into the 1080x1920 frame."""
     n = len(panels)
-    h = OUT_H // n
     parts = [f"split={n}" + "".join(f"[pin{i}]" for i in range(n))]
-    for i, (c, xy) in enumerate(panels):
+    for i, (c, xy, *own) in enumerate(panels):
+        h = own[0] if own else OUT_H // n
         parts.append(f"[pin{i}]{crop_filter(c, xy)},scale={OUT_W}:{h}:flags={SCALE_FLAGS},setsar=1[pout{i}]")
     return ";".join(parts) + ";" + "".join(f"[pout{i}]" for i in range(n)) + f"vstack=inputs={n}"
 

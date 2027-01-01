@@ -46,7 +46,7 @@ def test_home_controls_and_choices(tmp_path):
     home = _client(tmp_path).get("/").text
     for el in ("file", "go", "url", "go-link", "rights", "emoji", "use_brand", "brand", "status", "error"):
         assert f'id="{el}"' in home, el
-    for name, values in {"aspect": ["9:16", "1:1", "16:9"], "layout": ["single", "split"],
+    for name, values in {"aspect": ["9:16", "1:1", "16:9"], "layout": ["single", "split", "fit", "gaming"],
                          "caption_style": ["bold", "box", "pop", "basic"]}.items():
         for v in values:
             assert f'name="{name}" value="{v}"' in home, (name, v)

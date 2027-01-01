@@ -283,6 +283,50 @@ def two_speakers(name, out_dir, wav, duration, segments, text_ok, w=1920, h=1080
     return track
 
 
+GAMING_CAM = (36, 780, 448, 252)  # x, y, w, h of the facecam's picture, inside a 4 px border
+GAMING_FACE = (96, 124)
+
+
+def gaming_stream(name, out_dir, wav, duration, tmp, w=1920, h=1080):
+    """A game (a textured world that keeps moving, a health bar, a character with a face that
+    walks around) with a small bordered facecam in the bottom-left corner. Returns the track of
+    the streamer's face."""
+    import cv2
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    small = rng.integers(20, 200, (90, 160, 3), np.uint8)
+    world = cv2.resize(small, (w + 480, h + 270), interpolation=cv2.INTER_CUBIC)
+    world = cv2.addWeighted(world, 0.6, np.full_like(world, (60, 110, 50)), 0.4, 0)
+    cv2.imwrite(str(tmp / "world.png"), world)
+    cx, cy, cw, ch = GAMING_CAM
+    room = np.zeros((ch, cw, 3), np.uint8)
+    room[:] = (56, 42, 30)  # the colour behind draw_face
+    cv2.rectangle(room, (330, 30), (cw - 20, 38), (90, 120, 160), -1)  # a shelf: a steady line
+    cv2.rectangle(room, (30, 20), (100, 110), (120, 80, 60), -1)       # and a poster
+    cv2.imwrite(str(tmp / "room.png"), room)
+    fw, fh = GAMING_FACE
+    if not draw_face(tmp / "streamer.png", fw, fh) or not draw_face(tmp / "npc.png", 110, 140):
+        raise SystemExit("gaming_stream fixture needs OpenCV (pip install opencv-python-headless)")
+    x0, y0 = cx + cw / 2, cy + 120
+    graph = (
+        "[0:v]crop=%d:%d:x='240+230*sin(2*PI*t/7)':y='135+130*sin(2*PI*t/5)'[g];" % (w, h)
+        + "[g][3:v]overlay=x='905+420*sin(2*PI*t/9)':y='400+60*sin(2*PI*t/4)'[g1];"
+        + "[g1]drawbox=x=760:y=1010:w=400:h=30:color=0x30C050:t=fill,"
+        + f"drawbox=x={cx - 4}:y={cy - 4}:w={cw + 8}:h={ch + 8}:color=0xF0F0F0:t=fill[g2];"
+        + f"[g2][1:v]overlay=x={cx}:y={cy}[g3];"
+        + f"[g3][2:v]overlay=x='{x0 - fw / 2}+12*sin(2*PI*t/6)':y='{y0 - fh / 2}+4*sin(2*PI*t/3)'[v]"
+    )
+    images = [a for p in ("world", "room", "streamer", "npc")
+              for a in ("-loop", "1", "-framerate", str(FPS), "-t", str(duration), "-i", str(tmp / f"{p}.png"))]
+    run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *images, "-i", str(wav),
+         "-filter_complex", graph, "-map", "[v]", "-map", "4:a",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "96k", "-shortest", str(out_dir / f"{name}.mp4")])
+    return face_track(duration, lambda t: x0 + 12 * math.sin(2 * math.pi * t / 6),
+                      lambda t: y0 + 4 * math.sin(2 * math.pi * t / 3))
+
+
 def scene_cuts(out_dir, text_ok):
     """Five 6-second scenes with hard cuts, each with its own tone."""
     srcs = [
@@ -595,6 +639,20 @@ def main() -> None:
             "face_track": track,
             "notes": "Like two_speakers, but the mouths barely move (a few grey levels) and the "
                      "voices differ (male/female): the active speaker must come from the audio (D-037).",
+        }
+
+        # 4c. A game with the streamer's facecam in a corner (D-094).
+        wav, dur, segs, dead = synth_speech(PORTRAIT_EN, "en-us", tmp, speed=175)
+        track = gaming_stream("gaming_stream", out, wav, dur, tmp)
+        manifest["fixtures"]["gaming_stream"] = {
+            "file": "gaming_stream.mp4", "language": "en", "duration": dur,
+            "width": 1920, "height": 1080, "speech_segments": segs, "dead_air": dead,
+            "scene_cuts": [],
+            "face_box_size": list(GAMING_FACE),
+            "face_track": track,
+            "facecam_box": list(GAMING_CAM),
+            "notes": "Layout 'gaming' should show the facecam (and none of the game around it) on top "
+                     "and the game below. The face of the character in the game is a decoy.",
         }
 
         # 5. Hard scene cuts, no speech.
