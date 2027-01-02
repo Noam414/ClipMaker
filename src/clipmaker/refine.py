@@ -3,7 +3,7 @@
 The main transcription stays fast (Moonshine, D-016/D-047). When `CLIPMAKER_REFINE` names a
 faster-whisper model (e.g. "small.en"), each chosen clip's audio is transcribed again with it
 and its words, which carry real word timestamps, replace the transcript's words inside the
-clip. Cost is bounded by the clips (max_clips x <= 60 s), not by the input's length.
+clip. Cost is bounded by the clips (max_clips x <= 60 s, 90 s when long clips are asked for), not by the input's length.
 Off by default; faster-whisper is an optional dependency (`pip install ".[refine]"`).
 """
 from __future__ import annotations

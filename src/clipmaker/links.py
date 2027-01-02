@@ -33,15 +33,21 @@ class Link:
                                                          pad=ytcaptions.SECTION_PAD_S, info=self.info)}
 
     def audio(self) -> dict:
-        """run_pipeline arguments after downloading the audio (every other case)."""
+        """run_pipeline arguments after downloading the audio (every other case). The same
+        video asked for again takes it from the cache (L7, D-086)."""
+        from clipmaker import audio_cache
         from clipmaker.media import probe
 
-        early = self._early()
-        try:
-            source = platforms.fetch_audio(self.url, self.download_dir, info=self.info)
-        finally:
-            if early:
-                early.stop()
+        early = None
+        source = audio_cache.load(self.info.data, self.download_dir)
+        if source is None:
+            early = self._early()
+            try:
+                source = platforms.fetch_audio(self.url, self.download_dir, info=self.info)
+            finally:
+                if early:
+                    early.stop()
+            audio_cache.save(self.info.data, source)
         return {"input_path": source, **({"asr_memo": early.memo} if early else {}),
                 "video_source": platforms.section_source(self.url, self.sections_dir, probe(source).duration,
                                                          info=self.info, audio=source)}

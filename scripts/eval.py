@@ -69,6 +69,59 @@ def _aspect_metrics(name: str, gt: dict) -> dict:
     return m
 
 
+def _fit_metrics(name: str, gt: dict) -> dict:
+    """Layout "fit" (D-091) on one clip: how far the shown picture is from the source's."""
+    from clipmaker.metrics import fit_picture_error
+
+    out = RESULTS / "clips" / f"{name}_fit"
+    try:
+        c = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), max_clips=1, layout="fit")["clips"][0]
+        contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_fit" / f"{c['id']}.png")
+        ok = check_output(out / c["file"])["valid"] and c["layout"] == "fit"
+        # an invalid file counts as a completely wrong picture
+        m = {"fit_picture_error": round(fit_picture_error(FIXTURES / gt["file"], out / c["file"], c), 2) if ok else 255.0}
+    except Exception as exc:
+        print(f"{name} (fit): {type(exc).__name__}: {exc}", flush=True)
+        m = {"fit_picture_error": 255.0}
+    print(f"{name} (fit): {json.dumps(m)}", flush=True)
+    return m
+
+
+def _gaming_metrics(name: str, gt: dict) -> dict:
+    """Layout "gaming" (D-094) on one clip: the streamer's face inside the top panel, and how
+    much of that panel is really the facecam."""
+    from clipmaker.metrics import facecam_purity
+
+    out = RESULTS / "clips" / f"{name}_gaming"
+    m = {"gaming_face_inside_rate": 0.0, "facecam_purity": 0.0}
+    try:
+        clips = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), max_clips=1, layout="gaming")["clips"]
+        c = clips[0]
+        contact_sheet(out / c["file"], RESULTS / "frames" / f"{name}_gaming" / f"{c['id']}.png")
+        if check_output(out / c["file"])["valid"] and c["layout"] == "gaming":
+            m = {"gaming_face_inside_rate": round(face_inside_rate(clips, gt["facecam_track"], gt["face_box_size"]), 4),
+                 "facecam_purity": round(facecam_purity(clips, gt["facecam_box"]), 4)}
+    except Exception as exc:
+        print(f"{name} (gaming): {type(exc).__name__}: {exc}", flush=True)
+    print(f"{name} (gaming): {json.dumps(m)}", flush=True)
+    return m
+
+
+def _facecam_memory_metrics(name: str, gt: dict) -> dict:
+    """D-095: the streamer leaves partway. Mean share of the top panel that is the facecam, over
+    the clips without the face (0 for one that lost the gaming layout), each planned on its own."""
+    from clipmaker.metrics import facecam_purity
+
+    out = RESULTS / "clips" / name
+    clips = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), layout="gaming")["clips"]
+    for c in clips:
+        contact_sheet(out / c["file"], RESULTS / "frames" / name / f"{c['id']}.png")
+    away = [c for c in clips if c["start"] >= gt["leaves_at"] - 0.5]
+    m = {"facecam_purity_away": facecam_purity(away, gt["facecam_box"]), "away_clips": len(away), "clips": len(clips)}
+    print(f"{name}: {json.dumps(m)}", flush=True)
+    return m
+
+
 PRESCAN_FIXTURE = "long_talk"
 CAPTIONS_FIXTURE = "long_talk"  # D-076
 REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
@@ -197,6 +250,11 @@ def _audio_metrics(name: str, gt: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     # measure the real transcription every run: the speed metric would drop on a cache hit (D-035)
     os.environ["CLIPMAKER_TRANSCRIPT_CACHE_HOURS"] = "0"
+    from clipmaker.refine import available
+
+    if not available():
+        print("WARNING: faster-whisper is missing (pip install -e \".[refine]\"): captions and clip choice "
+              "come from other models, so the numbers can't be compared with earlier runs", flush=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", action="append", help="fixture name (repeatable)")
     parser.add_argument("--no-history", action="store_true", help="don't append to history.jsonl")
@@ -240,8 +298,11 @@ def main(argv: list[str] | None = None) -> int:
                 rate, per_fixture[name]["error"] = None, f"split: {type(exc).__name__}: {exc}"
             per_fixture[name]["metrics"]["split_faces_inside_rate"] = None if rate is None else round(rate, 4)
             print(f"{name} (split): split_faces_inside_rate={rate}", flush=True)
+        if gt.get("facecam_box") and not error:
+            per_fixture[name]["metrics"].update(_gaming_metrics(name, gt))
         if name == ASPECT_FIXTURE and not error:
             per_fixture[name]["metrics"].update(_aspect_metrics(name, gt))
+            per_fixture[name]["metrics"].update(_fit_metrics(name, gt))
 
     audio: dict[str, dict] = {}
     for name, gt in manifest.get("audio_fixtures", {}).items():
@@ -252,7 +313,18 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             audio[name] = {"error": f"{type(exc).__name__}: {exc}"}
             print(f"{name} (audio): {audio[name]['error']}", flush=True)
+    layouts: dict[str, dict] = {}
+    for name, gt in manifest.get("layout_fixtures", {}).items():
+        if args.only and name not in args.only:
+            continue
+        try:
+            layouts[name] = _facecam_memory_metrics(name, gt)
+        except Exception as exc:
+            layouts[name] = {"error": f"{type(exc).__name__}: {exc}"}
+            print(f"{name}: {layouts[name]['error']}", flush=True)
     summary = aggregate(per_fixture)
+    if "facecam_purity_away" in layouts.get("gaming_away", {}):
+        summary["facecam_purity_away"] = layouts["gaming_away"]["facecam_purity_away"]
     if PRESCAN_FIXTURE in results and not (args.only and PRESCAN_FIXTURE not in args.only):
         try:
             scan = _prescan_metrics(manifest["fixtures"][PRESCAN_FIXTURE], results[PRESCAN_FIXTURE])
@@ -288,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                         "live_stray_lines": live["stray_lines"]})
     if "hot_cold" in audio and "error" not in audio["hot_cold"]:
         summary.update({k: audio["hot_cold"][k] for k in ("prescan_hot_recall", "prescan_hot_precision")})
-    summary["errors"] = summary.get("errors", 0) + sum(1 for r in audio.values() if "error" in r)
+    summary["errors"] = summary.get("errors", 0) + sum(1 for r in [*audio.values(), *layouts.values()] if "error" in r)
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_sha": _git_sha(),
@@ -297,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
         "summary": summary,
         "fixtures": per_fixture,
         "audio_fixtures": audio,
+        "layout_fixtures": layouts,
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "latest.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -305,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(RESULTS / "history.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     print("summary:", json.dumps(report["summary"]))
-    errors = [n for n, r in [*per_fixture.items(), *audio.items()] if r.get("error")]
+    errors = [n for n, r in [*per_fixture.items(), *audio.items(), *layouts.items()] if r.get("error")]
     return 1 if errors else 0
 
 

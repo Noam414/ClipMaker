@@ -121,7 +121,7 @@ def rerender_clip(pdir: Path, source_file: str, clip: dict, options: dict, *,
     """Re-render one clip with the edits; returns its new clips.json entry. The new file gets
     a new name (`clip_01_e2.mp4`) so browsers don't show a cached old version."""
     from clipmaker.media import probe
-    from clipmaker.pipeline import render_clip_entry
+    from clipmaker.pipeline import follows, render_clip_entry
     from clipmaker.reframe import FaceDetector
     from clipmaker.scenes import detect_scene_cuts
 
@@ -161,8 +161,8 @@ def rerender_clip(pdir: Path, source_file: str, clip: dict, options: dict, *,
         source_words = words if words is not None else all_words
         new["text"] = " ".join(w["word"] for w in clip_words(source_words, start, end))
     vinfo = probe(src)
-    cuts = [round(t + off, 3) for t in detect_scene_cuts(src)] if options.get("reframe", True) else []
-    detector = FaceDetector() if options.get("reframe", True) else None
+    cuts = [round(t + off, 3) for t in detect_scene_cuts(src)] if follows(options) else []
+    detector = FaceDetector() if follows(options) else None
     render_clip_entry(new, src, off, vinfo, all_words, segments, cuts, out_dir, detector, options,
                       words=words, title=edited.get("title", clip.get("title")), name=f"{clip['id']}_e{n}.mp4")
     old_file = clip.get("file")

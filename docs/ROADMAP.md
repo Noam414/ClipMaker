@@ -41,15 +41,15 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
   - [ ] L4. Parallel HLS segments for a section (only if ≥ 3 % on top of L2)
   - [x] L5. All sections start downloading as soon as the clips are chosen: up to 5 already do; separate download threads gave only 2 %, not kept (D-080)
   - [x] L6. Transcribe while the audio downloads, identical transcript: 7.1 s → 2.2–2.9 s of transcription left after the download of an 11-min talk; over an hour only speech detection runs early, 6.0 → 4.8 s (D-081). Not yet for direct `.m3u8` links
-  - [ ] L7. Cache info/audio/transcript by video ID for the retention window
+  - [x] L7. Audio kept by video ID for the retention window; the transcript cache covers the rest. The extraction isn't cached (D-086)
   - [ ] L8. Section codec: H.264 vs AV1/VP9 decode cost on ARM, only if the clip is as good
 - [ ] **Speed without quality loss (owner 2026-12-23, DO FIRST after the link items; details and quality checks in SPEED_PLAN.md):**
-  - [ ] 1. The MP4 a user clicks Download/Post on goes first
+  - [x] 1. The MP4 a user asks to download goes first, and downloads by itself (D-087)
   - [x] 2. Decode each clip once for scene detection + face sampling: identical cuts, frames and crop paths; first preview 11.3 → 10.2 s, all clips 38.1 → 35.7 s on long_talk (D-082)
-  - [ ] 3. Cap x264 threads per parallel encode (measure 1 / 2 / default)
-  - [ ] 4. libass startup: fontconfig that sees only our fonts
-  - [ ] 5. Refine all clips in one batch (faster-whisper `BatchedInferencePipeline`)
-  - [ ] 6. Faster VAD with identical chunks (fast-silero-vad; TEN VAD only if identical)
+  - [x] 3. Cap x264 threads per parallel encode: measured, not kept. 2 threads gave 1.8 % on all clips and 2.4 % on the first MP4, under the 3 % bar (D-088)
+  - [x] 4. libass startup: measured, not built. ~5 ms per clip to win (D-088)
+  - [x] 5. Refine all clips in one batch: measured, not built. All clips 9.6 → 8.8 s, but the first one waits 3.2 → 8.8 s and the text changes on some clips (D-088)
+  - [x] 6. Faster VAD: looked at, not adopted; VAD is only 1.25 s on an 11-min video and the package ships no model (D-092)
   - [ ] 7. ARM server: onnxruntime/KleidiAI and CTranslate2 backends, measured in the CI ARM job
   - [ ] 8. Research: Moonshine v2 streaming models (adopt only if faster and as accurate)
   - [ ] 9. Re-check D-072's Moonshine tiny for picking clips; back to base if selection is worse anywhere
@@ -57,6 +57,23 @@ Plan, target definition and research questions: `docs/SPEED_PLAN.md`. The owner 
 - [ ] Audio-first, pipelined processing for links: first preview while the rest is still being transcribed
 - [ ] Browser-side audio extraction for uploads (upload audio first, video in the background)
 - [ ] (Refine and scene detection are off the critical path since D-070.) Re-measure T_first for 10/30/60-min Hebrew and English videos on the server
+
+## Lessons from the owner's old project (owner request 2026-12-28; see OLD_PROJECT_LESSONS.md)
+- [ ] YouTube access from the server (H-007): every client is blocked there since 2026-12-28; waits for the owner's choice of route
+- [ ] Hype curve from YouTube live-chat replay + loudness: picks the pre-scan windows and adds to the ranking
+- [ ] LLM picks clips from the whole transcript, with first/last-word quote matching (needs a key, H-004)
+- [ ] Twitch viewer clips as a ranking signal (needs a free Twitch developer app)
+- [x] Gaming split layout: facecam on top, game below (`--layout gaming`, "Gaming" in the web app, D-094)
+- [x] Gaming layout, part 2: remember the facecam's place for the whole video, so a clip where the face is hidden or turned away still gets it (D-095)
+- [ ] Gaming layout, part 3: check on a real stream (owner, or a stream with a free license); a scene switch inside a clip (game to full-screen camera)
+- [x] Even loudness on every clip: about 7 dB too quiet before, within 1-3 dB of -14 LUFS now (D-083)
+- [x] Camera like an editor: stands still, short eased moves, cuts instead of long pans; same `face_inside_rate` (D-084)
+- [x] Clip length choice: Auto (15–60 s), Short 15–30, Medium 30–60, Long 60–90, in the web app and CLI (`--clip-length`, D-089)
+- [x] Score breakdown and the reason a clip was picked, on its card (D-090)
+- [ ] Post text: description + hashtags with a Copy button (needs a key, H-004)
+- [x] Profanity: masked captions and muted audio, EN + HE, off by default: "Clean language", `--clean` (D-093)
+- [x] Blurred-background layout for screens and slides: "Full picture" in the web app, `--layout fit` in the CLI (D-091)
+- [ ] (Owner decision: audio leaves the server) Groq Whisper as an optional engine
 
 ## M0: Foundation
 - [x] Choose the stack (backend, frontend, job queue, database) and record it in `DECISIONS.md`

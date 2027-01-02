@@ -195,18 +195,33 @@ def fit_style(st: Style, height: int) -> Style:
                    shadow=round(st.shadow * fk, 1), margin_v=int(round(st.margin_v * k)))
 
 
+def fit_margin_v(style: Style, height: int, band: int) -> int | None:
+    """Bottom margin that puts captions just under the picture in the "fit" layout (D-091),
+    in the `band` px below it, with room for two lines; None = keep the style's margin
+    (captions already clear the picture, or the band is too thin to hold them)."""
+    st = fit_style(style, height)
+    margin = band - int(2.3 * st.font_size)
+    if margin >= st.margin_v or margin < 2 * PROGRESS_H:
+        return None
+    # `fit_style` scales margins down on shorter frames, so undo that here
+    return int(round(margin * max(1.0, FULL_H / height)))
+
+
+GAMING_TITLE_Y = 750  # gaming layout: just under the seam (720), so it never covers the face
+
+
 def _title_y(height: int) -> int:
     return TITLE_Y if height >= FULL_H else int(round(TITLE_Y * height / FULL_H))
 
 
 def _overlay_events(st: Style, width: int, height: int, title: str | None, title_seconds: float,
-                    progress_duration: float | None) -> list[str]:
+                    progress_duration: float | None, title_y: int | None = None) -> list[str]:
     out = []
     accent = st.active_colour or st.keyword_colour
     if title:
         end = min(title_seconds, progress_duration) if progress_duration else title_seconds
         size = int(st.font_size * 0.8)
-        tags = (f"\\an8\\pos({width // 2},{_title_y(height)})\\fs{size}\\b1\\q0\\c&H101010&\\3c{accent}\\4c&H000000&"
+        tags = (f"\\an8\\pos({width // 2},{title_y or _title_y(height)})\\fs{size}\\b1\\q0\\c&H101010&\\3c{accent}\\4c&H000000&"
                 f"\\bord18\\shad0\\fad(120,250)")
         text = _escape(title.upper() if st.uppercase else title)
         # BorderStyle 3 (opaque box) from the second style, so the card has a solid background
@@ -228,7 +243,7 @@ def _css(ass_colour: str) -> str:
 
 
 def preview_captions(captions: list[Caption], style: Style, width: int, height: int,
-                     margin_v: int | None = None) -> dict:
+                     margin_v: int | None = None, title_y: int | None = None) -> dict:
     """The caption lines and look for the in-page preview (M10, D-069): `lines` are
     [start, end, number of words] over the clip's caption words in order; sizes in `look`
     are percentages of the frame's width (`bottom` and `title_top`: of its height)."""
@@ -238,7 +253,7 @@ def preview_captions(captions: list[Caption], style: Style, width: int, height: 
         "lines": [[round(c.start, 3), round(c.end, 3), len(_words(c))] for c in captions],
         "look": {"size": round(100 * st.font_size / width, 2),
                  "bottom": round(100 * st.margin_v / height, 2),
-                 "title_top": round(100 * _title_y(height) / height, 2),
+                 "title_top": round(100 * (title_y or _title_y(height)) / height, 2),
                  "outline": 0 if box else round(100 * st.outline_w / width, 2),
                  "colour": _css(st.primary), "outline_colour": _css(st.outline),
                  "box": _css(st.back) if box else None,
@@ -252,8 +267,9 @@ def write_ass(captions: list[Caption], path: Path, width: int = 1080, height: in
               style: str | Style = "basic", keywords: bool = True, emoji: bool = False,
               title: str | None = None, title_seconds: float = 3.0,
               progress_duration: float | None = None, margin_v: int | None = None,
-              emoji_events: list[dict] | None = None) -> Path:
-    """`margin_v` overrides the style's bottom margin (split screen puts captions on the seam).
+              emoji_events: list[dict] | None = None, title_y: int | None = None) -> Path:
+    """`margin_v` overrides the style's bottom margin (split screen puts captions on the seam),
+    `title_y` the top of the title card.
     With an `emoji_events` list, emoji are not drawn as glyphs; instead one dict per emoji
     (symbol, start, end, x = centre, bottom, size in output pixels) is appended to it, for
     full-colour image overlays (D-033)."""
@@ -299,7 +315,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     f"\\fscx40\\fscy40\\t(0,160,\\fscx115\\fscy115)\\t(160,260,\\fscx100\\fscy100)")
             lines.append(f"Dialogue: 1,{_ts(max(words[kw][0], c.start))},{_ts(c.end)},Default,,0,0,0,,"
                          "{" + tags + "}" + glyph)
-    lines += _overlay_events(st, width, height, title, title_seconds, progress_duration)
+    lines += _overlay_events(st, width, height, title, title_seconds, progress_duration, title_y)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return path

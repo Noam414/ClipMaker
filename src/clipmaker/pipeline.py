@@ -6,6 +6,7 @@ a preview in the page), accurate captions, dead-air removal, frame-accurate cut 
 """
 from __future__ import annotations
 
+import heapq
 import itertools
 import json
 import logging
@@ -38,18 +39,21 @@ def render_workers(n_clips: int) -> int:
 
 def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: str | None = None,
                  transcribe: bool = True, max_clips: int | None = None,
+                 clip_length: str = "auto",
                  clip_cap: int | None = None,
                  render: bool = True, captions: bool = True,
                  remove_dead_air: bool = True, reframe: bool = True,
                  caption_style: str = "bold", keywords: bool = True, emoji: bool = False,
                  hook_title: bool = True, progress_bar: bool = True, zoom: bool = True,
                  layout: str = "single", aspect: str = "9:16", brand: dict | None = None,
+                 clean: bool = False,
                  thorough: bool = False, refine: str | bool | None = None,
                  progress: Callable[[str, float], None] | None = None,
                  on_clip: Callable[[dict], None] | None = None,
                  on_preview: Callable[[dict], None] | None = None,
                  video_source: Callable[[dict], tuple[Path, float]] | None = None,
-                 selection: dict | None = None, asr_memo=None) -> dict:
+                 selection: dict | None = None, asr_memo=None,
+                 wanted: Callable[[], list[str]] | None = None) -> dict:
     """`progress(stage, fraction)` is called as the stages advance (fraction 0..1).
     `on_clip(clip)` is called with each clip's clips.json entry as soon as that clip is
     rendered (from the calling thread), so a UI can show clips one by one.
@@ -66,7 +70,18 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     only chooses where the clips are (`ytcaptions.selection_from`). Each clip's section is
     then transcribed here: its exact start/end and all its words come from that.
 
-    `asr_memo` (D-081): `transcribe` results from while the audio was downloading."""
+    `clip_length` (D-089): "auto" (15-60 s), "short", "medium" or "long" (`segment.CLIP_LENGTHS`).
+
+    `clean` (D-093): swear words masked in captions and titles, and silenced.
+
+    `asr_memo` (D-081): `transcribe` results from while the audio was downloading.
+
+    `wanted()` (D-087): ids of the clips the user is waiting for, asked about once a second
+    while clips are made; their remaining work goes before the other clips'."""
+    from clipmaker.segment import CLIP_LENGTHS
+
+    if clip_length not in CLIP_LENGTHS:
+        raise ValueError(f"clip_length must be one of {list(CLIP_LENGTHS)}")
     started = time.perf_counter()
     report = progress or (lambda stage, frac: None)
     report("probe", 0.0)
@@ -119,15 +134,16 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
     if result["transcript"]:
         from dataclasses import asdict as _asdict
 
-        from clipmaker.segment import candidate_clips, select_clips, split_sentences
+        from clipmaker.segment import candidates_for_length, select_clips, split_sentences
 
         report("highlights", 0.5)
         sentences = split_sentences(result["transcript"]["segments"])
         result["sentences"] = [_asdict(x) for x in sentences]
         from clipmaker.highlights import rescore
 
-        candidates = candidate_clips(sentences)
-        parts = rescore(candidates, sentences)
+        candidates, used = candidates_for_length(sentences, clip_length)
+        result["clip_length"] = {"wanted": clip_length, "used": used}
+        parts = rescore(candidates, sentences, CLIP_LENGTHS[used].ideal_s)
         from clipmaker.llm_scoring import blend_scores, scorer_from_env
 
         for cid, llm in blend_scores(candidates, scorer_from_env()).items():
@@ -189,9 +205,9 @@ def run_pipeline(input_path: str | Path | None, out_dir: str | Path, language: s
         opts = dict(remove_dead_air=remove_dead_air, captions=captions, reframe=reframe,
                     caption_style=caption_style, keywords=keywords, emoji=emoji,
                     hook_title=hook_title, progress_bar=progress_bar, zoom=zoom, layout=layout,
-                    aspect=aspect, brand=brand or {})
+                    aspect=aspect, brand=brand or {}, clean=clean)
         render_clips(result, input_path, info, out_dir, opts, refine, video_source,
-                     started, report, on_clip, on_preview)
+                     started, report, on_clip, on_preview, wanted)
     result["timings"]["render_seconds"] = round(time.perf_counter() - t0, 3)
     result["timings"]["total_seconds"] = round(time.perf_counter() - started, 3)
     (out_dir / "clips.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -210,6 +226,22 @@ def lower_thread_priority(nice: int) -> None:
         pass
 
 
+def lowest_priority(tid: int) -> None:
+    """nice 19 for one of our threads and for every thread of the processes it started. Linux only."""
+    if not hasattr(os, "setpriority"):
+        return
+    try:
+        children = Path(f"/proc/self/task/{tid}/children").read_text().split()
+        threads = [int(t.name) for pid in children for t in Path(f"/proc/{pid}/task").iterdir()]
+    except (OSError, ValueError):  # finished meanwhile, or no such file on this kernel
+        threads = []
+    for t in [tid, *threads]:
+        try:
+            os.setpriority(os.PRIO_PROCESS, t, 19)
+        except OSError:
+            pass
+
+
 class Workers:
     """`n` threads running tasks by priority (lowest first, then in order of submission), so a
     clip that can be finished (encoded) goes before one that is only being planned. `nice`
@@ -217,6 +249,7 @@ class Workers:
 
     def __init__(self, n: int, name: str = "clip", nice: int = 0):
         self.nice = nice
+        self.running: dict[int, object] = {}  # native thread id -> the function it is in
         self.tasks: queue.PriorityQueue = queue.PriorityQueue()
         self.order = itertools.count()
         self.threads = [threading.Thread(target=self._run, name=f"{name}-{i}", daemon=True)
@@ -227,12 +260,30 @@ class Workers:
     def submit(self, priority: tuple, fn) -> None:
         self.tasks.put((priority, next(self.order), fn))
 
+    def withdraw(self, match: Callable[[object], bool]) -> list:
+        """Take back the tasks that haven't started and whose function `match`es."""
+        with self.tasks.mutex:
+            taken = [t for t in self.tasks.queue if t[2] is not None and match(t[2])]
+            self.tasks.queue[:] = [t for t in self.tasks.queue if t not in taken]
+            heapq.heapify(self.tasks.queue)
+        return [t[2] for t in taken]
+
+    def step_back(self, keep: Callable[[object], bool]) -> None:
+        """Lowest OS priority for these threads and the processes they are running, except
+        for functions to `keep`. For good: a normal user can't raise a priority again."""
+        for tid, fn in list(self.running.items()):
+            if not (fn is not None and keep(fn)):
+                lowest_priority(tid)
+
     def _run(self) -> None:
         lower_thread_priority(self.nice)
+        tid = threading.get_native_id()
         while True:
+            self.running[tid] = None
             _, _, fn = self.tasks.get()
             if fn is None:
                 return
+            self.running[tid] = fn
             fn()
 
     def shutdown(self) -> None:
@@ -251,7 +302,8 @@ class Workers:
 def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict,
                  refine: str | bool | None, video_source, started: float,
                  report: Callable[[str, float], None], on_clip: Callable[[dict], None] | None,
-                 on_preview: Callable[[dict], None] | None) -> None:
+                 on_preview: Callable[[dict], None] | None,
+                 wanted: Callable[[], list[str]] | None = None) -> None:
     """Every clip goes plan -> refine -> encode on its own, all clips in parallel (M10, D-072).
     Fills in `result`.
 
@@ -263,7 +315,9 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
       others' once it is planned, on their own workers (`refine.refine_parallelism`).
     - Encode: as soon as a clip is planned and refined. Encodes go before plans.
     The best clip runs at normal priority, the rest at a lower one (`BACKGROUND_NICE`,
-    `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free."""
+    `REFINE_NICE`): its MP4 comes first, and the others use the cores it leaves free.
+    A clip in `wanted()` (D-087) goes before every task that hasn't started, on the best
+    clip's normal-priority thread, and what already runs for other clips steps back."""
     from clipmaker.reframe import FaceDetector, scan_clip
     from clipmaker.refine import ClipRefiner, refine_model, refine_parallelism
     from clipmaker.scenes import detect_scene_cuts, detect_scene_cuts_in, merge_cuts
@@ -284,6 +338,13 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     spent: dict[str, dict] = {}
     raw = [{**s, "words": list(s["words"])} for s in segments]  # the fast words, for previews
 
+    facecams = None
+    if clip_options(opts)[0]["layout"] == "gaming":
+        from clipmaker.facecam import FacecamMemory
+
+        # sections mode has no whole video to look through: only what other clips found
+        facecams = FacecamMemory(None if video_source else input_path, info.duration)
+
     seg_lock = refiner.lock if refiner else threading.Lock()
     if located is not None:
         from clipmaker.refine import available
@@ -295,7 +356,10 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     def locate(clip: dict, src: Path, off: float, vinfo) -> None:
         """Our own words for this clip's section, and its exact start and end from them."""
         from clipmaker.transcribe import transcribe
+        from clipmaker.segment import CLIP_LENGTHS
         from clipmaker.ytcaptions import snap_clip, trim_segments
+
+        length = CLIP_LENGTHS[result["clip_length"]["used"]]
 
         found = transcribe(src, language=result["transcript"]["language"], selection_only=fast_only).to_dict()
         ours = [{**s, "start": round(s["start"] + off, 3), "end": round(s["end"] + off, 3),
@@ -304,7 +368,8 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         lo, hi = limits[clip["id"]]
         clip["selected"] = [clip["start"], clip["end"]]
         clip["start"], clip["end"] = snap_clip(clip["start"], clip["end"], ours,
-                                               (off, off + vinfo.duration), (lo, hi), info.duration)
+                                               (off, off + vinfo.duration), (lo, hi), info.duration,
+                                               (length.min_s, length.max_s))
         clip["duration"] = round(clip["end"] - clip["start"], 3)
         ours = trim_segments(ours, min(lo, clip["start"]), max(hi, clip["end"]))
         clip["text"] = " ".join(w["word"] for s in ours for w in s["words"]
@@ -316,7 +381,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         events.put(("located", clip, None))
 
     def plan(clip: dict) -> None:
-        if opts["reframe"] and not hasattr(local, "detector"):
+        if follows(opts) and not hasattr(local, "detector"):
             local.detector = FaceDetector()
         t0 = time.perf_counter()
         if video_source:  # sections mode: this clip's video only, starting at `off`
@@ -331,7 +396,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             locate(clip, src, off, vinfo)
             t1 = time.perf_counter()
         sampled = None
-        if opts["reframe"]:  # one decode for the scene cuts and the camera path's frames (D-082)
+        if follows(opts):  # one decode for the scene cuts and the camera path's frames (D-082)
             cuts, sampled = scan_clip(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height,
                                       info.duration, whole=bool(video_source))
             cuts = [round(t + off, 3) for t in cuts]
@@ -340,7 +405,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         else:
             cuts = detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
         t2 = time.perf_counter()
-        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts, sampled)
+        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts, sampled, facecams)
         spent[clip["id"]] = {"scenes_seconds": round(t2 - t1, 3),
                              "reframe_seconds": round(time.perf_counter() - t2, 3)}
         if video_source:
@@ -376,10 +441,15 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     refine_pool = Workers(min(refine_parallelism()[0], len(clips)), "refine",
                           nice=REFINE_NICE) if refiner else None
 
+    first_wanted: dict[str, int] = {}  # clip id -> the order in which the user asked for it
+
     def pool_for(c: dict) -> Workers:
-        return lead if rank[c["id"]] == 0 else pool
+        return lead if rank[c["id"]] == 0 or c["id"] in first_wanted else pool
 
     def submit(where: Workers, priority: tuple, kind: str, clip: dict, fn) -> None:
+        if clip["id"] in first_wanted:
+            priority = (-1, first_wanted[clip["id"]])
+
         def run() -> None:
             try:
                 fn(clip)
@@ -387,7 +457,30 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
                 events.put(("error", clip, exc))
             else:
                 events.put((kind, clip, None))
+        run.clip_id = clip["id"]
         where.submit(priority, run)
+
+    def next_event() -> tuple | None:
+        """The next event, or None after a second without one (only when someone may ask for a clip)."""
+        try:
+            return events.get(timeout=1.0 if wanted else None)
+        except queue.Empty:
+            return None
+
+    def put_wanted_first() -> None:
+        try:
+            asked = list(wanted())
+        except Exception:  # a database hiccup must not cost the clips
+            log.warning("could not read which clips are wanted first", exc_info=True)
+            return
+        for cid in asked:
+            if cid not in rank or cid in first_wanted:
+                continue
+            first_wanted[cid] = len(first_wanted)
+            for where in (refine_pool, pool):
+                for task in where.withdraw(lambda fn: fn.clip_id == cid) if where else []:
+                    (lead if where is pool else where).submit((-1, first_wanted[cid]), task)
+            pool.step_back(keep=lambda fn: fn.clip_id in first_wanted)
 
     report("preview", 0.52)
     t_refine = time.perf_counter()
@@ -405,7 +498,12 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
             for c in (ranked if video_source else ranked[:1]):
                 submit(refine_pool, (rank[c["id"]],), "refined", c, refine_one)
         while done < len(clips):
-            kind, clip, value = events.get()
+            event = next_event()
+            if wanted:
+                put_wanted_first()
+            if event is None:
+                continue
+            kind, clip, value = event
             cid = clip["id"]
             if kind == "error":  # one clip failed: keep the others (D-071)
                 if cid in [f for f, _ in failed]:
@@ -513,8 +611,17 @@ def emoji_overlays(events: list[dict]) -> list | None:
 
 
 RENDER_OPTIONS = ("remove_dead_air", "captions", "reframe", "caption_style", "keywords", "emoji",
-                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand")
-LAYOUTS = ("single", "split")  # split: two stacked panels when two people don't fit (D-032)
+                  "hook_title", "progress_bar", "zoom", "layout", "emoji_style", "aspect", "brand", "clean")
+# split: two stacked panels when two people don't fit (D-032); fit: the whole picture over a
+# blurred copy of itself, for screens and slides (D-091)
+# gaming: the streamer's facecam over the game (D-094)
+LAYOUTS = ("single", "split", "fit", "gaming")
+PANEL_LAYOUTS = ("split", "gaming")
+
+
+def follows(opts: dict) -> bool:
+    """Whether the clips need a camera path, so face detection and sampled frames."""
+    return clip_options(opts)[0]["reframe"]
 
 
 def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
@@ -523,26 +630,63 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
 
     o = {"remove_dead_air": True, "captions": True, "reframe": True, "caption_style": "bold",
          "keywords": True, "emoji": False, "hook_title": True, "progress_bar": True, "zoom": True,
-         "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {},
+         "layout": "single", "emoji_style": "color", "aspect": "9:16", "brand": {}, "clean": False,
          **{k: v for k, v in opts.items() if k in RENDER_OPTIONS}}
     o["brand"] = o["brand"] or {}
     aspect = o["aspect"] if o["aspect"] in ASPECTS else "9:16"
-    if aspect != "9:16" or o["layout"] not in LAYOUTS:
-        o["layout"] = "single"  # the split panels are 9:8 halves of a 9:16 frame (D-032)
+    if o["layout"] not in LAYOUTS or (o["layout"] in PANEL_LAYOUTS and aspect != "9:16"):
+        o["layout"] = "single"  # the panels are parts of a 9:16 frame (D-032)
+    if o["layout"] == "fit":  # nothing is cropped: no camera, no face detection
+        o["reframe"] = False
     return o, aspect, output_size(aspect)
 
 
 def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], detector,
-              opts: dict, sampled: tuple | None = None) -> tuple:
-    """(centred crop, camera plan or None) of a clip; needs its start/end, not its words."""
+              opts: dict, sampled: tuple | None = None, facecams=None) -> tuple:
+    """(centred crop, camera plan or None) of a clip; needs its start/end, not its words.
+    `facecams`: the video's `FacecamMemory`; without one (an edited clip) it starts from the
+    facecam this clip had."""
     from clipmaker.reframe import plan_reframe
-    from clipmaker.render import center_crop
+    from clipmaker.render import Crop, center_crop
 
     o, _, (out_w, out_h) = clip_options(opts)
-    crop = center_crop(vinfo.width, vinfo.height, out_w, out_h)
+    if facecams is None and o["layout"] == "gaming":
+        from clipmaker.facecam import Facecam, FacecamMemory
+
+        facecams = FacecamMemory(None if "source_offset" in clip else src, vinfo.duration,
+                                 [Facecam.from_dict(clip["facecam"])] if clip.get("facecam") else None)
+    crop = Crop(0, 0, vinfo.width, vinfo.height) if o["layout"] == "fit" \
+        else center_crop(vinfo.width, vinfo.height, out_w, out_h)
     plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
-                        [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled) if o["reframe"] else None
+                        [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled,
+                        facecams=facecams) if o["reframe"] else None
     return crop, plan
+
+
+def panel_text(plan) -> tuple[int | None, int | None]:
+    """(caption margin, title top) for stacked panels; None = the usual place."""
+    from clipmaker.captions import GAMING_TITLE_Y, SPLIT_MARGIN_V
+
+    if not plan or not plan.panels:
+        return None, None
+    return (None, GAMING_TITLE_Y) if plan.layout == "gaming" else (SPLIT_MARGIN_V, None)
+
+
+def panel_tracks(plan, off: float) -> list[list[list[float]]]:
+    """One source-time crop track per panel, top to bottom."""
+    return [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
+
+
+def fit_layout(o: dict, vinfo, size: tuple[int, int]):
+    """(picture box or None, caption margin or None) of the "fit" layout for this source."""
+    from clipmaker.captions import STYLES, fit_margin_v
+    from clipmaker.render import fit_box
+
+    box = fit_box(vinfo.width, vinfo.height, *size) if o["layout"] == "fit" else None
+    if box is None:
+        return None, None
+    style = STYLES.get(o["caption_style"], STYLES["bold"])
+    return box, fit_margin_v(style, size[1], size[1] - box.y - box.h)
 
 
 def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dict,
@@ -551,6 +695,7 @@ def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dic
     from clipmaker.brand import apply_brand
     from clipmaker.captions import STYLES, clip_words, group_words
     from clipmaker.keywords import hook_title as make_title
+    from clipmaker.profanity import clean_text, clean_words
     from clipmaker.trim import cut_spans, drop_words_in, filler_spans, kept_ranges, remap_words
 
     ranges = kept_ranges(segments, clip["start"], clip["end"]) \
@@ -564,24 +709,46 @@ def caption_plan(clip: dict, all_words: list[dict], segments: list[dict], o: dic
     cw = remap_words(drop_words_in(clip_words(source_words, clip["start"], clip["end"]), fillers), ranges)
     if title is None:
         title = make_title(clip["text"]) if o["hook_title"] else ""
+        if o["clean"]:
+            title = clean_text(title or "")
+    if o["clean"]:
+        cw = clean_words(cw)
     style = apply_brand(STYLES.get(o["caption_style"], STYLES["bold"]), o["brand"])
     return ranges, fillers, cw, group_words(cw, 0.0), title, style
 
 
+def muted_spans(clip: dict, all_words: list[dict], o: dict) -> list[list[float]]:
+    """Source-time spans to silence (D-093). Always from the transcript, so editing a caption
+    doesn't bring the spoken word back."""
+    from clipmaker.profanity import mute_spans
+
+    return mute_spans(all_words, clip["start"], clip["end"]) if o["clean"] else []
+
+
 def add_preview(clip: dict, off: float, vinfo, segments: list[dict], planned: tuple, opts: dict) -> None:
     """Fill in `clip["preview"]` (and title, layout): what the page plays before the MP4 exists."""
-    from clipmaker.captions import SPLIT_MARGIN_V, preview_captions
+    from clipmaker.captions import preview_captions
 
     o, _, size = clip_options(opts)
     crop, plan = planned
     split = bool(plan and plan.panels)
+    fit, fit_margin = fit_layout(o, vinfo, size)
+    panel_margin, title_y = panel_text(plan)
     words = [w for seg in segments for w in seg["words"]]
     ranges, _, cw, caps, title, style = caption_plan(clip, words, segments, o)
-    clip["title"], clip["layout"] = title or "", "split" if split else "single"
+    clip["title"], clip["layout"] = title or "", plan.layout if split else "fit" if fit else "single"
     track = plan.track() if plan else [[clip["start"] - off, crop.x, crop.y, crop.w, crop.h]]
     clip["preview"] = preview_entry(
         track, off, ranges, cw, size, (vinfo.width, vinfo.height),
-        preview_captions(caps, style, *size, SPLIT_MARGIN_V if split else None) if o["captions"] else None)
+        preview_captions(caps, style, *size, panel_margin if split else fit_margin, title_y) if o["captions"] else None)
+    muted = muted_spans(clip, words, o)
+    if muted:
+        clip["preview"]["muted"] = muted
+    if fit:  # where the whole picture sits on the output frame
+        clip["preview"]["fit"] = [fit.x, fit.y, fit.w, fit.h]
+    if split:
+        clip["preview"]["panels"] = [{"height": p.out_h, "track": t}
+                                     for p, t in zip(plan.panels, panel_tracks(plan, off))]
 
 
 def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[dict],
@@ -594,7 +761,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     captions (edited text, source times) and `title` the automatic hook title. `planned` is
     `plan_clip`'s result when the camera path is already known (M10)."""
     from clipmaker.brand import fonts_dir_for, logo_box
-    from clipmaker.captions import SPLIT_MARGIN_V, caption_keywords, write_ass
+    from clipmaker.captions import caption_keywords, write_ass
     from clipmaker.keywords import PUNCH_IN_SCALE, punch_ins, zoom_expression
     from clipmaker.render import render_clip
     from clipmaker.trim import output_duration
@@ -607,13 +774,15 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     s0, s1 = clip["start"] - off, clip["end"] - off  # times inside `src`
     t_render = time.perf_counter()
     split = bool(plan and plan.panels)
+    fit, fit_margin = fit_layout(o, vinfo, (out_w, out_h))
+    panel_margin, title_y = panel_text(plan)
     subs = None
     zoom_expr = None
     overlays = None
     ranges, fillers, _, caps, title, style = caption_plan(clip, all_words, segments, o, words, title)
     if o["captions"]:
         ass_args = dict(style=style, keywords=o["keywords"], emoji=o["emoji"],
-                        title=title or None, margin_v=SPLIT_MARGIN_V if split else None,
+                        title=title or None, margin_v=panel_margin if split else fit_margin, title_y=title_y,
                         progress_duration=output_duration(ranges) if o["progress_bar"] else None)
         ass_path = Path(out_dir) / f"{Path(name).stem}.ass"
         events: list[dict] | None = [] if o["emoji"] and o["emoji_style"] == "color" else None
@@ -628,7 +797,7 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
             if o["emoji"] else None
         clip["title"] = title
         clip["progress_bar"] = o["progress_bar"]
-        windows = punch_ins(caps) if o["zoom"] and not split else []  # no zoom across the seam
+        windows = punch_ins(caps) if o["zoom"] and not split and not fit else []  # no zoom across the seam or off a slide
         zoom_expr = zoom_expression(windows)
         clip["punch_ins"] = [list(w) for w in windows]
         clip["punch_in_scale"] = PUNCH_IN_SCALE
@@ -645,13 +814,18 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
                                                opacity=brand.get("logo_opacity", 1.0))]
     if brand:
         clip["brand"] = {k: (Path(v).name if k in ("logo", "font_file") else v) for k, v in brand.items()}
+    muted = muted_spans(clip, all_words, o)
+    clip.pop("muted", None)
+    if muted:
+        clip["muted"] = muted
     t_caps = time.perf_counter()
     render_clip(src, Path(out_dir) / name, s0, s1,
                 plan.crop if plan else crop, subtitles=subs,
                 ranges=[[a - off, b - off] for a, b in ranges],
                 xy=plan.filter_xy(s0) if plan else None,
                 zoom=zoom_expr, fps=vinfo.fps, panels=plan.panel_filters(s0) if split else None,
-                overlays=overlays or None, size=(out_w, out_h),
+                overlays=overlays or None, size=(out_w, out_h), fit=fit,
+                mute=[[a - off, b - off] for a, b in muted],
                 fonts_dir=fonts_dir_for(brand, out_dir) if subs else None)
     clip["aspect"] = aspect
     clip["width"], clip["height"] = out_w, out_h
@@ -665,7 +839,11 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
     track = plan.track() if plan else [[s0, crop.x, crop.y, crop.w, crop.h]]
     clip["crop_track"] = [[round(row[0] + off, 3), *row[1:]] for row in track]
     clip["reframe"] = f"follow-{plan.axis}:{plan.source}" if plan and plan.axis else "static"
-    clip["layout"] = "split" if split else "single"
-    if split:  # one source-time crop track per panel, top to bottom
-        clip["panel_tracks"] = [[[round(r[0] + off, 3), *r[1:]] for r in p.track()] for p in plan.panels]
+    clip["layout"] = plan.layout if split else "fit" if fit else "single"
+    if fit:
+        clip["fit_box"] = [fit.x, fit.y, fit.w, fit.h]
+    if split:
+        clip["panel_tracks"] = panel_tracks(plan, off)
+    if plan and plan.facecam:
+        clip["facecam"] = plan.facecam.to_dict()
     return clip

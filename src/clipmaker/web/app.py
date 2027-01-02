@@ -25,23 +25,27 @@ from clipmaker.brand import (FONT_SUFFIXES, LOGO_SUFFIXES, MAX_FONT_BYTES, MAX_L
 from clipmaker.config import Settings, get_settings
 from clipmaker.db import make_engine, ping
 from clipmaker.refine import available as refine_available
-from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir
+from clipmaker.highlights import PART_LABELS, reasons
+from clipmaker.jobs import Runner, Worker, default_runner, enqueue, is_edit_job, main_job, project_dir, want_clip
 from clipmaker.store import Clip, Job, Project, User, init_db, session_factory, utcnow
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES.env.globals.update(clip_reasons=reasons, part_labels=PART_LABELS)
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 CHUNK = 1024 * 1024
 
 
 
 def _render_options(layout: str = "single", caption_style: str = "bold", emoji: bool = False,
-                    aspect: str = "9:16", thorough: bool = False, accurate: bool | None = None) -> dict:
+                    aspect: str = "9:16", thorough: bool = False, accurate: bool | None = None,
+                    clip_length: str = "auto", clean: bool = False) -> dict:
     """Job options chosen on the home page (layout D-032, caption style, colour emoji D-033,
     aspect ratio D-034, "thorough" = no pre-scan for long inputs D-045); defaults add nothing,
     so the job runs with the pipeline's own defaults."""
     from clipmaker.captions import STYLES
     from clipmaker.pipeline import LAYOUTS
     from clipmaker.render import ASPECTS
+    from clipmaker.segment import CLIP_LENGTHS
 
     if layout not in LAYOUTS:
         raise HTTPException(400, f"layout must be one of {list(LAYOUTS)}")
@@ -56,6 +60,12 @@ def _render_options(layout: str = "single", caption_style: str = "bold", emoji: 
         raise HTTPException(400, f"aspect must be one of {list(ASPECTS)}")
     if aspect != "9:16":
         opts["aspect"] = aspect
+    if clip_length not in CLIP_LENGTHS:
+        raise HTTPException(400, f"clip_length must be one of {list(CLIP_LENGTHS)}")
+    if clip_length != "auto":  # D-089
+        opts["clip_length"] = clip_length
+    if clean:  # D-093
+        opts["clean"] = True
     if thorough:
         opts["thorough"] = True
     if accurate:  # D-050: re-transcribe the chosen clips with faster-whisper (refine pass, D-049)
@@ -294,10 +304,11 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
 
     @app.post("/api/projects", status_code=201)
     def upload(request: Request, file: UploadFile = File(...), layout: str = Form("single"),
-               caption_style: str = Form("bold"), emoji: bool = Form(False),
+               caption_style: str = Form("bold"), emoji: bool = Form(False), clean: bool = Form(False),
                aspect: str = Form("9:16"), brand: bool = Form(False),
-               thorough: bool = Form(False), accurate: bool | None = Form(None)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
+               thorough: bool = Form(False), accurate: bool | None = Form(None),
+               clip_length: str = Form("auto")) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length, clean)
         kit = _visitor_kit(request, brand)
         name = _safe_name(file.filename or "video.mp4")
         ext = Path(name).suffix.lower()
@@ -331,9 +342,10 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
     @app.post("/api/projects/link", status_code=201)
     def import_link(request: Request, url: str = Body(...), rights: bool = Body(False),
                     layout: str = Body("single"), caption_style: str = Body("bold"),
-                    emoji: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
-                    thorough: bool = Body(False), accurate: bool | None = Body(None)) -> dict:
-        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate)
+                    emoji: bool = Body(False), clean: bool = Body(False), aspect: str = Body("9:16"), brand: bool = Body(False),
+                    thorough: bool = Body(False), accurate: bool | None = Body(None),
+                    clip_length: str = Body("auto")) -> dict:
+        layout_opts = _render_options(layout, caption_style, emoji, aspect, thorough, accurate, clip_length, clean)
         kit = _visitor_kit(request, brand)
         from clipmaker.fetch import FetchError, check_url, filename_from_url, is_url
         from clipmaker.platforms import platform_link_ok, platform_of
@@ -403,6 +415,22 @@ def create_app(settings: Settings | None = None, runner: Runner = default_runner
                     "jobs": [j.to_dict() for j in p.jobs],
                     "clips": [c.to_dict() | {"url": f"/media/{p.id}/{c.file}" if c.file else None}
                               for c in p.clips]}
+
+    @app.post("/api/clips/{clip_id}/first", status_code=202)
+    def clip_first(clip_id: int, request: Request) -> dict:
+        """The visitor wants this clip's file: make it before the others (D-087)."""
+        with Session() as s:
+            clip = s.get(Clip, clip_id)
+            if clip is None:
+                raise HTTPException(404, "no such clip")
+            _own(s, clip.project_id, request)
+            job_id, key, ready = clip.job_id, clip.key, bool(clip.file)
+            running = s.get(Job, job_id).status == "running"
+        if not ready and not running:
+            raise HTTPException(409, "This clip isn't being made any more.")
+        if not ready:
+            want_clip(engine, job_id, key)
+        return {"clip_id": clip_id, "ready": ready}
 
     @app.post("/api/clips/{clip_id}/edit", status_code=202)
     def edit_clip(clip_id: int, request: Request, start: float | None = Body(None),

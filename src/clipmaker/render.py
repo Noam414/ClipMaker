@@ -46,23 +46,55 @@ def crop_filter(crop: Crop, xy: tuple[str, str] | None = None) -> str:
     return f"crop={crop.w}:{crop.h}:{x}:{y}"
 
 
-Panel = tuple[Crop, tuple[str, str] | None]
+Panel = tuple  # (crop, x/y expressions or None[, height on the output frame])
 
 
 def panels_filter(panels: list[Panel]) -> str:
     """Split screen (D-032): crop each panel from the same input, scale it to a 1080-wide
-    strip of equal height and stack the strips top to bottom into the 1080x1920 frame."""
+    strip (of equal height, unless the panel says its own, D-094) and stack the strips top to
+    bottom into the 1080x1920 frame."""
     n = len(panels)
-    h = OUT_H // n
     parts = [f"split={n}" + "".join(f"[pin{i}]" for i in range(n))]
-    for i, (c, xy) in enumerate(panels):
+    for i, (c, xy, *own) in enumerate(panels):
+        h = own[0] if own else OUT_H // n
         parts.append(f"[pin{i}]{crop_filter(c, xy)},scale={OUT_W}:{h}:flags={SCALE_FLAGS},setsar=1[pout{i}]")
     return ";".join(parts) + ";" + "".join(f"[pout{i}]" for i in range(n)) + f"vstack=inputs={n}"
 
 
+def fit_box(src_w: int, src_h: int, out_w: int = OUT_W, out_h: int = OUT_H) -> Crop | None:
+    """Where the whole source picture sits on the output frame when nothing is cropped
+    (layout "fit", D-091): as large as fits, centred. None if it already fills the frame."""
+    if abs(src_w / src_h - out_w / out_h) < 0.01:
+        return None
+    k = min(out_w / src_w, out_h / src_h)
+    w, h = min(out_w, int(round(src_w * k / 2) * 2)), min(out_h, int(round(src_h * k / 2) * 2))
+    return Crop((out_w - w) // 2, (out_h - h) // 2, w, h)
+
+
+BLUR_SHRINK = 8     # the background is blurred at 1/8 size: same look, a fraction of the work
+BLUR_SIGMA = 5      # at that size; about 40 px on the full frame
+BLUR_DARKEN = 0.6   # keeps the picture and the white captions standing out
+
+
+def fit_filter(box: Crop, size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+    """The whole picture in `box` over a blurred, darker copy of itself that fills the frame."""
+    w, h = size
+    bw, bh = round(w / BLUR_SHRINK / 2) * 2, round(h / BLUR_SHRINK / 2) * 2
+    return (f"split=2[fbg][ffg];"
+            f"[fbg]scale={bw}:{bh}:force_original_aspect_ratio=increase:flags=area,crop={bw}:{bh},format=gbrp,"
+            f"gblur=sigma={BLUR_SIGMA},colorchannelmixer=rr={BLUR_DARKEN}:gg={BLUR_DARKEN}:bb={BLUR_DARKEN},"
+            f"scale={w}:{h}:flags=bilinear,format=yuv420p,setsar=1[fback];"
+            f"[ffg]scale={box.w}:{box.h}:flags={SCALE_FLAGS},setsar=1[ffront];"
+            f"[fback][ffront]overlay=x={box.x}:y={box.y}")
+
+
 def frame_filter(crop: Crop, xy: tuple[str, str] | None = None,
-                 panels: list[Panel] | None = None) -> str:
-    """Source frame to the output picture: one (moving) crop, or stacked panels."""
+                 panels: list[Panel] | None = None, fit: Crop | None = None,
+                 size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+    """Source frame to the output picture: one (moving) crop, stacked panels, or the whole
+    picture at `fit` over a blurred background."""
+    if fit:
+        return fit_filter(fit, size)
     return panels_filter(panels) if panels else crop_filter(crop, xy)
 
 
@@ -70,9 +102,9 @@ def build_filter(crop: Crop, subtitles: Path | None = None, fonts_dir: Path | No
                  xy: tuple[str, str] | None = None, with_crop: bool = True,
                  zoom: str | None = None, fps: float | None = None,
                  panels: list[Panel] | None = None,
-                 size: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+                 size: tuple[int, int] = (OUT_W, OUT_H), fit: Crop | None = None) -> str:
     w, h = size
-    chain = ([frame_filter(crop, xy, panels)] if with_crop else []) + [f"scale={w}:{h}:flags={SCALE_FLAGS}"]
+    chain = ([frame_filter(crop, xy, panels, fit, size)] if with_crop else []) + [f"scale={w}:{h}:flags={SCALE_FLAGS}"]
     if zoom:
         chain.append(zoom_filter(zoom, fps, size))
     chain.append("setsar=1")
@@ -169,7 +201,8 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
                 ranges: list[list[float]] | None = None, xy: tuple[str, str] | None = None,
                 zoom: str | None = None, fps: float | None = None,
                 panels: list[Panel] | None = None, overlays: list[Overlay] | None = None,
-                size: tuple[int, int] = (OUT_W, OUT_H)) -> Path:
+                size: tuple[int, int] = (OUT_W, OUT_H), fit: Crop | None = None,
+                mute: list[list[float]] | None = None) -> Path:
     """Cut [start, end) from src with re-encoding (not keyframe-snapped).
 
     With several source-time `ranges` inside [start, end], only those parts are
@@ -178,32 +211,44 @@ def render_clip(src: Path, dst: Path, start: float, end: float, crop: Crop,
     `zoom` (punch-ins) is an expression of output time `it`; `fps` is the source frame rate.
     `panels` (split screen) replaces `crop`/`xy` with stacked panel crops.
     `overlays` (colour emoji) are drawn last, on the output timeline.
-    `size` is the output (width, height); `crop` must have the same aspect ratio.
+    `mute` lists source-time spans whose sound is silenced (clean language, D-093).
+    The sound is brought to an even loudness (`loudness.py`).
+    `size` is the output (width, height); `crop` must have the same aspect ratio, unless
+    `fit` (`fit_box`) places the whole picture on a blurred background instead of cropping.
     """
     ffmpeg = require_tool("ffmpeg")
     dst.parent.mkdir(parents=True, exist_ok=True)
+    from clipmaker.loudness import gain_filter
+    from clipmaker.profanity import mute_filter
+
+    loudness = gain_filter(src, start, ranges or [[start, end]])
+    silence = mute_filter(mute or [], start)
+    sound = ",".join(f for f in (silence, loudness) if f)
     if ranges and len(ranges) > 1:
         look = build_filter(crop, subtitles, fonts_dir, with_crop=False, zoom=zoom, fps=fps, size=size)
         n = len(ranges)
-        parts = [f"[0:v]{frame_filter(crop, xy, panels)},split={n}" + "".join(f"[s{i}]" for i in range(n))]
+        parts = [f"[0:v]{frame_filter(crop, xy, panels, fit, size)},split={n}" + "".join(f"[s{i}]" for i in range(n))]
         labels = []
         for i, (a, b) in enumerate(ranges):
             a, b = a - start, b - start
             parts.append(f"[s{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
-            parts.append(f"[0:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
+            parts.append(f"[0:a]{silence + "," if silence else ""}atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[a{i}]")
             labels.append(f"[v{i}][a{i}]")
         vlabel = "base" if overlays else "vout"
         graph = ";".join(parts) + f";{''.join(labels)}concat=n={len(ranges)}:v=1:a=1[cv][ca];[cv]{look}[{vlabel}]"
+        if loudness:
+            graph += f";[ca]{loudness}[aout]"
         if overlays:
             graph += ";" + overlay_graph("base", overlays)
-        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[ca]"]
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "[aout]" if loudness else "[ca]"]
     elif overlays:
-        look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels, size=size)
+        look = build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps, panels=panels, size=size, fit=fit)
         graph = f"[0:v]{look}[base];" + overlay_graph("base", overlays)
-        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?"]
+        filter_args = ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?", *(["-af", sound] if sound else [])]
     else:
         filter_args = ["-vf", build_filter(crop, subtitles, fonts_dir, xy=xy, zoom=zoom, fps=fps,
-                                                panels=panels, size=size)]
+                                                panels=panels, size=size, fit=fit),
+                       *(["-af", sound] if sound else [])]
     images = overlay_inputs(overlays or [], fps)
     cmd = [
         ffmpeg, "-v", "error", "-y",

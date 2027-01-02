@@ -49,6 +49,15 @@
           <label><input type="radio" name="aspect" value="16:9"><span><i class="shape wide" aria-hidden="true"></i>Wide 16:9</span></label>
         </div>
       </fieldset>
+      <fieldset class="choices" id="clip_length">
+        <legend>Clip length</legend>
+        <div class="opts four">
+          <label><input type="radio" name="clip_length" value="auto" checked><span>Auto<small>15–60 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="short"><span>Short<small>15–30 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="medium"><span>Medium<small>30–60 s</small></span></label>
+          <label><input type="radio" name="clip_length" value="long"><span>Long<small>60–90 s</small></span></label>
+        </div>
+      </fieldset>
       <fieldset class="choices" id="caption_style">
         <legend>Captions</legend>
         <div class="opts caps">
@@ -59,14 +68,17 @@
         </div>
       </fieldset>
       <fieldset class="choices" id="layout">
-        <legend>Two people talking?</legend>
-        <div class="opts two">
-          <label><input type="radio" name="layout" value="single" checked><span>Follow who talks</span></label>
-          <label><input type="radio" name="layout" value="split"><span>Split screen</span></label>
+        <legend>Framing</legend>
+        <div class="opts pairs notes">
+          <label><input type="radio" name="layout" value="single" checked><span>Follow speaker<small>default</small></span></label>
+          <label><input type="radio" name="layout" value="split"><span>Split screen<small>two people</small></span></label>
+          <label><input type="radio" name="layout" value="fit"><span>Full picture<small>screens, slides</small></span></label>
+          <label><input type="radio" name="layout" value="gaming"><span>Gaming<small>facecam + game</small></span></label>
         </div>
       </fieldset>
       <div class="toggles">
         <label class="pill-check"><input type="checkbox" id="emoji"><span>😄 Emoji</span></label>
+        <label class="pill-check" title="Strong swear words are masked in the captions and silenced. English and Hebrew."><input type="checkbox" id="clean"><span>🧼 Clean language</span></label>
         <label class="pill-check"><input type="checkbox" id="use_brand"><span>🎨 My brand kit</span></label>
         <label class="pill-check" title="Videos over an hour are quick-scanned: only the liveliest ~40 % of the talk is transcribed. Tick this to transcribe all of it (slower)."><input type="checkbox" id="thorough"><span>🔎 Thorough (long videos)</span></label>
         {% if accurate_available %}<label class="pill-check" title="On by default: the chosen clips are transcribed a second time with a bigger speech model for far fewer caption mistakes (English; Hebrew is already transcribed with an accurate Hebrew model). Untick for a few seconds less per clip."><input type="checkbox" id="accurate" checked><span>🎯 Accurate captions</span></label>{% endif %}
@@ -121,8 +133,8 @@
   const form = $("upload"), fileInput = $("file");
   const pick = (name) => document.querySelector(`input[name=${name}]:checked`).value;
   function options() {
-    return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"),
-            emoji: $("emoji").checked, brand: $("use_brand").checked, thorough: $("thorough").checked,
+    return {layout: pick("layout"), caption_style: pick("caption_style"), aspect: pick("aspect"), clip_length: pick("clip_length"),
+            emoji: $("emoji").checked, clean: $("clean").checked, brand: $("use_brand").checked, thorough: $("thorough").checked,
             accurate: !!($("accurate") && $("accurate").checked)};
   }
   function busy(on) { $("go").disabled = on; $("go-link").disabled = on; }

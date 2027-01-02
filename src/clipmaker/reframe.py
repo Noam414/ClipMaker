@@ -5,9 +5,10 @@
    detector finds no face anywhere in the clip, fall back to the largest skin-coloured
    region. With two or more people: frame them together if they fit in the crop,
    otherwise follow the active speaker (most lower-face motion, with hysteresis).
-3. Build a camera path: fill gaps, smooth with a zero-lag Gaussian, separately for each
-   shot (the path resets at scene cuts), clamp to the frame and make sure the subject
-   box stays inside the crop.
+3. Move the camera like an editor (D-084), separately for each shot: hold still, make a short
+   eased move or a cut when the subject leaves the centre. A subject that keeps moving is
+   followed along a path smoothed with a zero-lag Gaussian, clamped to the frame, with the
+   subject box kept inside the crop.
 4. Simplify the path to keyframes; ffmpeg's crop filter follows them through a
    piecewise-linear expression.
 5. Split screen (`layout="split"`, D-032): when two people don't fit one crop, each gets
@@ -17,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -230,7 +232,8 @@ def pick_speaker(activity: list[np.ndarray], fps: float = SAMPLE_FPS, window_s: 
 
 def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = None,
                     info: dict | None = None, crop_frac: float = 9 / 16 * 9 / 16,
-                    voices: Callable[[], list[int | None]] | None = None) -> list[Box | None]:
+                    voices: Callable[[], list[int | None]] | None = None,
+                    faces: list[list[Box]] | None = None) -> list[Box | None]:
     """One subject box per frame (analysis pixels), or None where nothing was found.
 
     Sets `info["source"]` ("face", "speakers", "group" or "skin") and, when following
@@ -239,10 +242,12 @@ def detect_subjects(frames: list[np.ndarray], detector: FaceDetector | None = No
     `voices`, when given, returns a voice label per sample (or None in pauses, D-037); it is
     only called when following the active speaker, and the voices then decide who talks
     wherever they can be linked to a face (`info["audio"]` is True).
+    `faces`: the faces in each frame, if the caller already ran the detector.
     """
     info = {} if info is None else info
     info["switches"] = []
-    faces = [detector.detect(f) if detector else [] for f in frames]
+    if faces is None:
+        faces = [detector.detect(f) if detector else [] for f in frames]
     found = sum(1 for x in faces if x)
     if not frames or found / len(frames) < FACE_MIN_SHARE:
         info["source"] = "skin"
@@ -347,6 +352,110 @@ def camera_path(times: list[float], centers: list[float | None], sizes: list[flo
     return out.tolist()
 
 
+# D-084: the camera of a human editor. The frame stands still while the subject stays near its
+# centre, then makes one short eased move, or a cut when the way is long.
+SAFE_ZONE = 0.12        # share of the crop the subject may drift off centre
+TRIGGER_S = 0.5         # ... for this long before the camera reacts (a nod comes back)
+SETTLE_S = 1.0          # a move aims at the subject's median place over this long after it
+MOVE_S = (0.35, 0.6)    # length of a short and of a long move
+CUT_SHARE = 0.35        # a move longer than this share of the crop is a cut
+FOLLOW_EVERY_S = 2.5    # more moves than one per this: the subject is walking, follow smoothly
+EASE = [(p, p * p * (3 - 2 * p)) for p in (0.15, 0.3, 0.5, 0.7, 0.85)]  # smoothstep
+
+
+def camera_style() -> str:
+    """`CLIPMAKER_CAMERA`: "editor" (default) or "follow" (always the smooth path)."""
+    return "follow" if os.environ.get("CLIPMAKER_CAMERA", "").strip().lower() == "follow" else "editor"
+
+
+def _editor_holds(times: list[float], c: np.ndarray, half: np.ndarray, crop_len: float,
+                  max_off: float) -> list[tuple[float, float]] | None:
+    """[(time, crop offset held from then on), ...] for one shot, or None when the subject
+    moves too much for a standing camera. `half`: half the subject's extent (0 = unknown)."""
+    n = len(c)
+    step = (times[-1] - times[0]) / (n - 1) if n > 1 else 1.0
+    trigger, settle = max(1, round(TRIGGER_S / step)), max(1, round(SETTLE_S / step))
+
+    def offset(center: float) -> float:
+        return float(np.clip(center - crop_len / 2, 0, max_off))
+
+    def outside(i: int, off: float) -> bool:
+        best = offset(c[i])  # at the frame's edge the camera can't centre any better
+        return abs(best - off) > SAFE_ZONE * crop_len
+
+    def lost(i: int, off: float) -> bool:
+        fits = 0 < 2 * half[i] <= crop_len
+        return bool(fits and (c[i] - half[i] < off - 1 or c[i] + half[i] > off + crop_len + 1))
+
+    holds = [(times[0], offset(float(np.median(c[:settle + 1]))))]
+    if lost(0, holds[0][1]):
+        holds = [(times[0], offset(c[0]))]
+    since = None  # first sample of the current stretch outside the safe zone
+    i = 1
+    while i < n:
+        off = holds[-1][1]
+        if not outside(i, off) and not lost(i, off):
+            since = None
+        else:
+            since = i if since is None else since
+            if lost(i, off) or i - since + 1 > trigger:
+                target = offset(float(np.median(c[i:i + settle + 1])))
+                if lost(i, target):  # still on its way: go where it is now
+                    target = offset(c[i])
+                holds.append((times[since], target))
+                since = None
+        i += 1
+    moves = len(holds) - 1
+    return None if moves > 1 and moves * FOLLOW_EVERY_S > times[-1] - times[0] else holds
+
+
+def camera_keys(start: float, end: float, times: list[float], centers: list[float | None],
+                sizes: list[float | None], crop_len: float, frame_len: float,
+                cuts: list[float] = ()) -> list[tuple[float, float]]:
+    """(source time, crop offset) keyframes of the virtual camera over [start, end)."""
+    offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
+    if camera_style() == "follow" or not offs:
+        return _path_keys(start, end, times, offs, cuts)
+    max_off = max(frame_len - crop_len, 0.0)
+    edges = [start, *[c for c in sorted(cuts) if start < c < end], end]
+    keys: list[tuple[float, float]] = []
+    for a, b in zip(edges, edges[1:]):
+        idx = [i for i, t in enumerate(times) if a <= t < b]
+        first = a  # a shot starts exactly on its cut
+        last = b if b == end else b - 0.001
+        if not idx:  # shorter than a sample step: stay where the camera is
+            near = offs[min(range(len(times)), key=lambda i: abs(times[i] - a))]
+            keys += [(first, near), (last, near)]
+            continue
+        seen = [i for i in idx if centers[i] is not None]
+        t = [times[i] for i in idx]
+        if seen:
+            c = np.interp(t, [times[i] for i in seen], [centers[i] for i in seen])
+        else:
+            c = np.full(len(idx), frame_len / 2)
+        half = np.array([(sizes[i] or 0) / 2 if centers[i] is not None else 0.0 for i in idx])
+        holds = _editor_holds(t, c, half, crop_len, max_off)
+        if holds is None:
+            pts = [(first, offs[idx[0]]), *[(times[i], offs[i]) for i in idx], (last, offs[idx[-1]])]
+            keys += simplify([p for k, p in enumerate(pts) if k == 0 or p[0] > pts[k - 1][0]])
+            continue
+        keys.append((first, holds[0][1]))
+        for (_, v0), (when, v1) in zip(holds, holds[1:]):
+            share = abs(v1 - v0) / crop_len
+            when = max(when, keys[-1][0] + 0.002)
+            if share > CUT_SHARE:
+                keys += [(when - 0.001, v0), (when, v1)]
+                continue
+            length = MOVE_S[0] + (MOVE_S[1] - MOVE_S[0]) * min(1.0, share / CUT_SHARE)
+            length = min(length, max(last - when, 0.01))
+            keys.append((when, v0))
+            keys += [(when + p * length, v0 + e * (v1 - v0)) for p, e in EASE]
+            keys.append((when + length, v1))
+        if last > keys[-1][0]:
+            keys.append((last, keys[-1][1]))
+    return keys
+
+
 def simplify(points: list[tuple[float, float]], tol: float = 2.0) -> list[tuple[float, float]]:
     """Ramer-Douglas-Peucker on (t, value) with a vertical tolerance in pixels."""
     if len(points) <= 2:
@@ -383,10 +492,13 @@ class Reframe:
     axis: str                        # "x", "y" or "" (static)
     source: str = "none"             # "face", "speakers" (+"+voice", D-037), "group", "skin" or "none"; "+detail" = sampled at DETAIL_W (D-066)
     panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
+    out_h: int = OUT_H // 2          # of a panel: its height on the output frame
+    name: str = "split"              # of the layout, when there are panels ("split" or "gaming")
+    facecam: object = None           # the `facecam.Facecam` of a "gaming" layout
 
     @property
     def layout(self) -> str:
-        return "split" if self.panels else "single"
+        return self.name if self.panels else "single"
 
     def track(self) -> list[list[float]]:
         """clips.json crop_track: [[t, x, y, w, h], ...] in source time."""
@@ -402,9 +514,9 @@ class Reframe:
         expr = f"'{crop_expression(self.keys, t0)}'"
         return (expr, str(self.crop.y)) if self.axis == "x" else (str(self.crop.x), expr)
 
-    def panel_filters(self, t0: float) -> list[tuple[Crop, tuple[str, str]]]:
-        """render_clip `panels`: (crop, x/y expressions) per panel, top to bottom."""
-        return [(p.crop, p.filter_xy(t0)) for p in self.panels]
+    def panel_filters(self, t0: float) -> list[tuple[Crop, tuple[str, str], int]]:
+        """render_clip `panels`: (crop, x/y expressions, output height) per panel, top to bottom."""
+        return [(p.crop, p.filter_xy(t0), p.out_h) for p in self.panels]
 
 
 def _path_keys(start: float, end: float, times: list[float], offs: list[float],
@@ -448,8 +560,7 @@ def split_panels(tracks: list[list[Box | None]], times: list[float], scale: floa
     for t, fy in zip(people, SPLIT_FACE_Y):
         cx = [b.cx / scale for b in t]
         y = int(np.clip(np.median([b.cy for b in t]) / scale - fy * h, 0, src_h - h))
-        offs = camera_path(times, cx, [b.w / scale for b in t], w, src_w, cuts)
-        keys = _path_keys(start, end, times, offs, cuts)
+        keys = camera_keys(start, end, times, cx, [b.w / scale for b in t], w, src_w, cuts)
         panels.append(Reframe(Crop(int(keys[0][1]), y, w, h), keys, "x", "face"))
     return panels
 
@@ -470,11 +581,14 @@ def needs_detail(frames: list[np.ndarray], detector: FaceDetector | None, src_w:
 def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
                  cuts: list[float] = (), detector: FaceDetector | None = None,
                  layout: str = "single", audio_speakers: bool = True,
-                 sampled: tuple | None = None) -> Reframe:
+                 sampled: tuple | None = None, facecams=None) -> Reframe:
     """Follow the subject inside [start, end); `base` is the centred crop window.
 
     `layout="split"`: if two people are found who don't fit one crop, show both in
     stacked panels (`Reframe.panels`); otherwise the usual single crop.
+    `layout="gaming"` (D-094): the facecam over the game. Without a facecam, the single crop,
+    which then only follows real faces (skin-coloured blobs in a game mean nothing).
+    `facecams`: the video's `facecam.FacecamMemory`, shared by its clips (D-095).
     `sampled`: this range's `sample_frames`, when `scan_clip` already has them."""
     axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
     if not axis:
@@ -486,6 +600,14 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         info["detail"] = True
     if not frames:
         return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
+    faces = None
+    if layout == "gaming" and axis == "x":
+        from clipmaker.facecam import FacecamMemory, gaming_plan
+
+        faces = [detector.detect(f) if detector else [] for f in frames]
+        cam = (facecams or FacecamMemory()).find(frames, faces, scale, src_w, src_h, detector)
+        if cam:
+            return gaming_plan(cam, src_w, src_h, start)
     frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
     voices = None
     if audio_speakers:
@@ -494,7 +616,9 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         if speakers.enabled():
             def voices() -> list[int | None]:
                 return speakers.voice_at(speakers.diarize(src, start, end), times)
-    boxes = detect_subjects(frames, detector, info, crop_frac=frac, voices=voices)
+    boxes = detect_subjects(frames, detector, info, crop_frac=frac, voices=voices, faces=faces)
+    if layout == "gaming" and info["source"] == "skin":
+        return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
     scene_cuts = sorted(c for c in cuts if start < c < end)
     if layout == "split" and info.get("source") == "speakers" and axis == "x":
         panels = split_panels(info["tracks"], times, scale, src_w, src_h, start, end, scene_cuts)
@@ -505,8 +629,7 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
     # a change of speaker is a hard cut for the virtual camera, like a scene cut
     switch_ts = [(times[i - 1] + times[i]) / 2 for i in info.get("switches", [])]
     cuts = sorted(scene_cuts + switch_ts)
-    offs = camera_path(times, centers, sizes, crop_len, frame_len, cuts)
-    keys = _path_keys(start, end, times, offs, cuts)
+    keys = camera_keys(start, end, times, centers, sizes, crop_len, frame_len, cuts)
     found = any(b is not None for b in boxes)
     source = (info.get("source", "none") + ("+voice" if info.get("audio") else "")
               + ("+detail" if info.get("detail") else ""))

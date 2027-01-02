@@ -38,6 +38,32 @@
       if (look.upper) line.style.textTransform = title.style.textTransform = "uppercase";
     }
 
+    // layout "fit": the whole picture sits still over a blurred copy, drawn on a tiny canvas
+    const canvas = d.fit && box.querySelector("canvas"), back = canvas && canvas.getContext("2d");
+    if (d.fit) {
+      const [x, y, w, h] = d.fit, [W, H] = d.size;
+      video.style.cssText += `;left:${100 * x / W}%;top:${100 * y / H}%;width:${100 * w / W}%;height:${100 * h / H}%`;
+      canvas.height = Math.round(canvas.width * H / W);
+    }
+    function drawBack() {
+      if (!back || video.readyState < 2) return;
+      const k = Math.max(canvas.width / srcW, canvas.height / srcH), w = srcW * k, h = srcH * k;
+      back.drawImage(video, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    }
+
+    // stacked panels (split screen, gaming): each is drawn on a canvas that covers the video
+    const stage = d.panels && box.querySelector("canvas"), paint = stage && stage.getContext("2d");
+    function drawPanels(t) {
+      if (video.readyState < 2) return;
+      const k = stage.width / d.size[0];
+      let top = 0;
+      for (const p of d.panels) {
+        const [x, y, w, h] = cropAt(p.track, t);
+        paint.drawImage(video, x, y, w, h, 0, top * k, stage.width, p.height * k);
+        top += p.height;
+      }
+    }
+
     let shown = null;
     function drawCaption(t) {
       const cur = lines.find(l => t >= l.start && t < l.end) || null;
@@ -65,10 +91,14 @@
     }
 
     function draw(t) {
-      const [x, y, w, h] = cropAt(d.crop_track, t);
-      video.style.width = `${100 * srcW / w}%`;
-      video.style.height = `${100 * srcH / h}%`;
-      video.style.transform = `translate(${-100 * x / srcW}%, ${-100 * y / srcH}%)`;
+      if (d.fit) drawBack();
+      else if (d.panels) drawPanels(t);
+      else {
+        const [x, y, w, h] = cropAt(d.crop_track, t);
+        video.style.width = `${100 * srcW / w}%`;
+        video.style.height = `${100 * srcH / h}%`;
+        video.style.transform = `translate(${-100 * x / srcW}%, ${-100 * y / srcH}%)`;
+      }
       let out = 0;
       for (const [a, b] of ranges) out += Math.min(Math.max(t - a, 0), b - a);
       drawCaption(out);
@@ -84,6 +114,7 @@
         if (!next) { video.pause(); seek(ranges[0][0]); return; }
         if (t < next[0] - 0.05) { seek(next[0]); return; }  // a removed pause
       }
+      video.muted = (d.muted || []).some(([a, b]) => t >= a && t < b);  // clean language
       draw(t);
     }
     // timeupdate alone is ~4 times a second; frames give smooth motion while playing

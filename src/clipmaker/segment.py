@@ -85,6 +85,34 @@ def candidate_clips(sentences: list[Sentence], min_s: float = MIN_CLIP_S, max_s:
     return clean if clean else _candidates(sentences, min_s, max_s, 0.0)
 
 
+@dataclass(frozen=True)
+class ClipLength:
+    """Allowed source length of a clip (seconds) and the length that scores best."""
+    min_s: float
+    max_s: float
+    ideal_s: float
+
+
+# D-089: lengths the user can ask for. "auto" is the range used since M1. 90 s is also the
+# longest clip the editor allows (`edit.MAX_CLIP_S`).
+CLIP_LENGTHS = {
+    "auto": ClipLength(MIN_CLIP_S, MAX_CLIP_S, 30.0),
+    "short": ClipLength(15.0, 30.0, 22.0),
+    "medium": ClipLength(30.0, 60.0, 45.0),
+    "long": ClipLength(60.0, 90.0, 75.0),
+}
+
+
+def candidates_for_length(sentences: list[Sentence], name: str = "auto") -> tuple[list[Candidate], str]:
+    """Candidates of the wanted length, and the length name really used: "auto" when no run
+    of whole sentences fits the wanted one (better other clips than none)."""
+    length = CLIP_LENGTHS[name]
+    found = candidate_clips(sentences, length.min_s, length.max_s)
+    if found or name == "auto":
+        return found, name
+    return candidate_clips(sentences), "auto"
+
+
 def _candidates(sentences: list[Sentence], min_s: float, max_s: float, clean_gap: float) -> list[Candidate]:
     if not sentences:
         return []

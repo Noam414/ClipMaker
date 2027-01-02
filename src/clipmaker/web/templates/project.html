@@ -24,9 +24,10 @@
       {% if job and job.status == "done" %}
       <h1>{% if clips %}🎉 {{ n - nfail }} clip{{ "" if n - nfail == 1 else "s" }} from <span dir="auto">{{ project.name }}</span>{% else %}<span dir="auto">{{ project.name }}</span>{% endif %}</h1>
       <p>{% if clips %}Sorted best first. {{ {"9:16": "Tall 9:16", "1:1": "Square 1:1", "16:9": "Wide 16:9"}.get(opts.get("aspect", "9:16"), opts.get("aspect")) }},
-         {{ "split screen for two people" if opts.get("layout") == "split" else "following the speaker" }}.{% endif %}
+         {{ {"split": "split screen for two people", "fit": "full picture on a blurred background", "gaming": "facecam on top, game below"}.get(opts.get("layout"), "following the speaker") }}.{% endif %}
         {% if nfail %}<span class="err" id="failed">⚠️ {{ nfail }} clip{{ "" if nfail == 1 else "s" }} couldn't be made. The others are fine; the reason is on {{ "its" if nfail == 1 else "each" }} card.</span>{% endif %}
         {% if opts.get("prescan") %}<span class="scan" id="prescan">⚡ Quick scan: {{ opts["prescan"]["percent"] }} % of the speech transcribed, the liveliest parts. Tick “Thorough” on the home page to scan all of it.</span>{% endif %}
+        {% if opts.get("clip_length_fallback") %}<span class="scan" id="length-fallback">📏 No good cut of the length you picked, so these clips are 15–60 s.</span>{% endif %}
         {% if keep_hours %}<span class="clock" id="expiry">⏰ deleted {{ keep_hours|int }} h after upload{% if delete_in %} (in about {{ delete_in }}){% endif %}. Download the clips you want to keep.</span>{% endif %}</p>
       {% elif job and job.status == "failed" %}
       <h1 dir="auto">{{ project.name }}</h1>
@@ -66,7 +67,8 @@
       {% if c.file %}<video controls preload="metadata" playsinline{% if c.data.get("width") and c.data.get("height") %} style="aspect-ratio: {{ c.data["width"] }} / {{ c.data["height"] }}"{% endif %} src="/media/{{ project.id }}/{{ c.file }}"></video>
       {% elif c.data.get("error") %}<div class="clip-failed" role="alert"><p>⚠️ This clip couldn't be made.</p><p class="why" dir="auto">{{ c.data["error"] }}</p></div>
       {% elif c.data.get("preview") %}{% set pv = c.data["preview"] %}
-      <div class="preview" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
+      <div class="preview{% if pv.get("fit") %} fit{% elif pv.get("panels") %} panels{% endif %}" style="aspect-ratio: {{ pv["size"][0] }} / {{ pv["size"][1] }}">
+        {% if pv.get("fit") %}<canvas width="27" height="48" aria-hidden="true"></canvas>{% elif pv.get("panels") %}<canvas width="540" height="960" aria-hidden="true"></canvas>{% endif %}
         <video preload="metadata" playsinline src="/media/{{ project.id }}/preview/{{ c.id }}"></video>
         <div class="pv-title" dir="auto" hidden>{{ c.title }}</div>
         <div class="pv-line" dir="auto"></div>
@@ -76,8 +78,13 @@
       </div>{% endif %}
       <h3 class="title" dir="auto">{{ c.title or ("Clip " ~ loop.index) }}</h3>
       <p class="sub">{{ "%.0f"|format(c.data.get("output_duration", c.end - c.start)) }} s · from {{ "%d:%02d"|format((c.start // 60)|int, (c.start % 60)|int) }} in the video</p>
-      <div class="tags">{% for k, v in (c.data.get("score_parts") or {}).items() %}<span>{{ k }} {{ "%.0f"|format(v * 100) }}</span>{% endfor %}</div>
-      {% if c.file %}<div class="row-btns"><a class="btn" href="/media/{{ project.id }}/{{ c.file }}?download=1">⬇ Download</a></div>{% elif c.data.get("preview") %}<p class="pv-note">⚡ Preview. {% if c.data.get("layout") == "split" %}The finished clip has a split screen. {% endif %}The download is being made…</p>{% endif %}
+      {% set parts = c.data.get("score_parts") or {} %}
+      {% if parts %}{% set why = clip_reasons(c.text, parts) %}
+      {% if why %}<p class="why-picked"><b>Why this clip:</b> {{ why|join(" · ") }}</p>{% endif %}
+      <details class="breakdown"><summary>Score breakdown</summary>
+        <dl class="parts">{% for k, v in parts.items() %}<div><dt>{{ part_labels.get(k, k) }}</dt><dd><i style="width: {{ "%.0f"|format(v * 100) }}%" aria-hidden="true"></i></dd><dd class="n">{{ "%.0f"|format(v * 100) }}</dd></div>{% endfor %}</dl>
+      </details>{% endif %}
+      {% if c.file %}<div class="row-btns"><a class="btn" data-ready="{{ c.id }}" href="/media/{{ project.id }}/{{ c.file }}?download=1">⬇ Download</a></div>{% elif c.data.get("preview") %}<p class="pv-note">⚡ Preview. {% if c.data.get("layout") == "split" %}The finished clip has a split screen. {% endif %}The download is being made…</p>{% if job and job.status == "running" %}<div class="row-btns"><button class="btn first" type="button" data-clip="{{ c.id }}"{% if c.key in (opts.get("wanted") or []) %} disabled>⏳ Up next. Downloads by itself{% else %}>⬇ Download when ready{% endif %}</button></div><p class="pv-note first-status" role="status"></p>{% endif %}{% endif %}
       <details><summary>Transcript</summary><p dir="auto">{{ c.text }}</p></details>
       {% if job and job.status == "done" and c.file %}
       <details class="editbox"{% if c.id in editing %} open{% endif %}><summary>✏️ Edit captions / trim</summary>
@@ -137,6 +144,29 @@
 {% if n > made %}<script src="/static/preview.js"></script>{% endif %}
 <footer class="foot">ClipMaker · Colour emoji: <a href="https://github.com/jdecked/twemoji">Twemoji</a> graphics, CC-BY 4.0 · Hebrew speech recognition: Zipformer2 by Yakov Kolani / ivrit.ai, CC-BY 4.0 · Font: Rubik, SIL OFL 1.1</footer>
 <script>
+  // "Download when ready" (D-087): the clip is made before the others. This tab remembers the
+  // click, and downloads the file on the reload that brings it.
+  document.querySelectorAll("button.first").forEach(btn => btn.addEventListener("click", async () => {
+    const status = btn.closest("article").querySelector(".first-status");
+    btn.disabled = true;
+    try {
+      const r = await fetch(`/api/clips/${btn.dataset.clip}/first`, {method: "POST"});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || `Error ${r.status}`);
+      sessionStorage.setItem(`first-${btn.dataset.clip}`, "1");
+      btn.textContent = "⏳ Up next. Downloads by itself";
+      status.textContent = "";
+    } catch (e) {
+      btn.disabled = false;
+      status.textContent = e.message;
+    }
+  }));
+  document.querySelectorAll("a[data-ready]").forEach(a => {
+    const key = `first-${a.dataset.ready}`;
+    if (!sessionStorage.getItem(key)) return;
+    sessionStorage.removeItem(key);
+    a.click();
+  });
   // Edit a clip (M5): queue a re-render, then poll its job and reload when it's done.
   function watch(form, jobId) {
     const btn = form.querySelector("button"), status = form.querySelector(".status");

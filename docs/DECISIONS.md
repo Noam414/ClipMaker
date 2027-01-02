@@ -12,6 +12,99 @@ Template:
 - How to reverse:
 ```
 
+## D-095: The facecam's place is remembered for the whole video (2027-01-02)
+- Decision: one `FacecamMemory` (`facecam.py`) per job, shared by its clips. A clip that finds the facecam with its frame adds it. A clip that doesn't (the face is hidden, turned away or gone) takes a known one. If none fits, 40 frames spread over the whole video are searched, once per job.
+- A remembered facecam is used only if its frame is on screen in that clip: every side that isn't the picture's own edge must be a steady line in the same place. So a clip with a full-screen camera or the game alone keeps the usual crop. A facecam whose frame was never found can't be checked, so it is not reused.
+- A remembered frame that is on screen also wins over a "face" without a frame, which may be a steady portrait in the game's display.
+- The clip's `facecam` is saved in clips.json, so re-rendering an edited clip gives the same layout.
+- Alternatives considered: always scanning first (costs every job the scan, also when each clip finds the facecam itself); reusing the place without the check (shows a random part of the picture after a scene switch).
+- Known limits: checked only on synthetic streams. YouTube/Twitch/HLS links have only the clips' sections on disk, so there is no whole video to search, and a clip can only use what an earlier-planned clip found. A scene switch inside a clip is still not handled (D-094).
+- Eval: `layout_fixtures.gaming_away` in the manifest, kept apart so the averages over the main fixtures stay comparable; `facecam_purity_away` = share of the top panel that is the facecam, over the clips after the streamer left.
+- How to reverse: call `find_facecam` directly in `reframe.plan_reframe`.
+
+## D-094: Gaming layout: facecam on top, game below (2027-01-01)
+- Decision: `layout="gaming"` (web "Framing: Gaming", CLI `--layout gaming`, 9:16 only) stacks the streamer's facecam (1080x720) over the middle of the game (1080x1200). `facecam.py` finds the facecam per clip: a small face that stays in place, off centre, in at least 40 % of the samples. Its frame is the clearest rectangle of colour steps around the face that keep their sign over time: moving game textures average out, an overlay's border doesn't. With no frame found, the crop is 2.2 face heights tall around the face. The game crop moves up to 10 % of the width to keep the facecam from showing twice.
+- No facecam found: the usual single crop, following a real face only; skin-coloured blobs in a game are ignored.
+- The title card sits just under the seam, so it doesn't cover the face. No zoom punch-ins (they would cross the seam).
+- The in-page preview now draws stacked panels on a canvas. Before, it showed only the top panel of a split-screen clip, stretched.
+- Alternatives considered: turning the layout on automatically (a wrong guess spoils ordinary videos; the user knows it's a game); a trained overlay detector (no suitable model with a clear license, and the border is easy to find without one); following the action in the game (most games keep it in the middle).
+- Known limits: checked only on a synthetic stream. The facecam is fixed for a clip, so a scene switch inside the clip (game to full-screen camera) shows the wrong region. Each clip looks for the facecam on its own (ROADMAP, part 2).
+- Eval: fixture `gaming_stream`; `gaming_face_inside_rate` (the streamer's face inside the top panel) and `facecam_purity` (share of the top panel that is the facecam, not the game).
+- How to reverse: remove "gaming" from `pipeline.LAYOUTS`, the CLI and the page.
+
+## D-093: Clean language, off by default (2026-12-31)
+- Decision: option `clean` (web "Clean language", CLI `--clean`). Strong swear words and slurs in English and Hebrew are masked in the captions and the automatic hook title (the first letter stays), and silenced in the sound; the in-page preview does both too. The lists are in `profanity.py`. They are matched on whole words, with Hebrew prefixes, vowel points and the two-word "כוס אמק" handled.
+- Ordinary insults ("idiot", "אידיוט") and words with a common harmless meaning ("זין", "כוס" alone, "Dick") are left alone: the old project's lists flagged them and were annoying (OLD_PROJECT_LESSONS.md).
+- Alternatives considered: a bleep (easy to add, but silence is less intrusive); cutting the word out (a visible jump, and it breaks the sentence); a published word list (long, English-only, full of mild words).
+- Known limits: only words the recognizer wrote down are caught. Accurate timing needs the "Accurate captions" pass: without it word times are estimates (D-002), so 0.25 s more is silenced on each side and a word can still be partly heard. A title the user types is not masked, and the text box for editing captions shows the original words. Checked by hand on synthetic English speech: a swear word could no longer be transcribed from the finished clip, with 0.5 s silenced with accurate timing and 1.0 s (touching the next words) without it. Not checked on a human voice or on Hebrew speech.
+- How to reverse: remove the option from the page, the CLI and `_render_options`; it changes nothing when off.
+
+## D-092: Faster VAD (speed item 6) looked at and not adopted (2026-12-31)
+- Decision: keep Silero VAD as sherpa-onnx runs it. `fast-silero-vad` 0.1.2 (Apache-2.0) ships no model: it has to be exported with PyTorch, plus a C++ build for its fastest mode, and it lists Linux and macOS only, while the owner runs on Windows.
+- Measured here: VAD on `long_talk` (655 s of audio) takes 1.25 s of wall time on 4 cores, 3.4 s of CPU. The package's own benchmark claims about 2.5x the C++ version, so the most it could save is about 0.75 s, once per video, and nothing for links whose audio is transcribed while it downloads (D-081). Its output was not compared with ours, since the package already failed on the points above.
+- TEN VAD was not tried: it gives different probabilities by design, so it can't meet the "identical chunks" rule.
+- How to reverse: `transcribe._vad_region` is the only place that runs a VAD.
+
+## D-091: "Full picture" layout: nothing cropped, blurred background (2026-12-31)
+- Decision: `layout="fit"` (web "Framing: Full picture", CLI `--layout fit`) shows the whole source picture, centred, over a darkened blurred copy that fills the frame. For screen recordings and slides, where cropping to 9:16 cuts off text. Works for all three shapes; a source that already has the output's shape is shown as is. Captions move under the picture when they would cover it. No face detection runs and there are no zoom punch-ins, since a zoom would push the edges of a slide out of the frame.
+- The blur runs at 1/8 size and is scaled back up. The in-page preview draws the same look with a 27-pixel-wide canvas and a CSS blur.
+- Alternatives considered: choosing this layout automatically for slides (needs a reliable slide detector; a wrong guess makes a talking head tiny); black or plain-colour bars (CLAUDE.md asks for none).
+- Known limits: small text on a 16:9 slide is still small on a phone, because the picture is 1080 px wide at most. On a square clip from a 4:3 source there is no room under the picture, so captions stay on top of it.
+- Eval: `fit_picture_error`, the mean difference (0-255) between the source frame and the picture in the clip.
+- How to reverse: remove "fit" from `pipeline.LAYOUTS`, the CLI and the page.
+
+## D-090: Clip cards say why the clip was picked (2026-12-30)
+- Decision: up to three plain reasons per card ("Opens with a question", "Ends on a finished sentence"...), and the score's parts as labelled bars under "Score breakdown". `highlights.reasons` derives them from the clip's text and its stored `score_parts` when the page is drawn, so older projects get them too.
+- Alternatives considered: an LLM-written reason (needs a key, H-004, and can claim things nobody measured); storing the reasons in `clips.json` (they would go stale after a caption edit).
+- Known limits: the parts are from when the clip was chosen; editing a clip's text changes the opening's reason but not the numbers. The page is in English, like the rest of the site.
+- How to reverse: the block in `project.html`; `reasons` and `PART_LABELS` are used nowhere else.
+
+## D-089: The user can choose the clip length (2026-12-30)
+- Decision: `clip_length` = `auto` (15-60 s, exactly the old behaviour, still the default), `short` (15-30 s), `medium` (30-60 s) or `long` (60-90 s); web "Clip length", CLI `--clip-length`. The table `segment.CLIP_LENGTHS` holds the range and the length that scores best (30 / 22 / 45 / 75 s). When no run of whole sentences fits the wanted range, the job falls back to `auto` and the project page says so, rather than giving no clips.
+- Alternatives considered: the old project's 90-180 s option (our editor stops at 90 s; add it only if asked for); a free min/max field (more ways to get no clip); cutting mid-sentence to hit the length (breaks the sentence-boundary rule).
+- Known limits: the range is for the source, before dead air is cut, so an output can be a little shorter. A video shorter than the wanted minimum gives one clip of the whole talk, as before. Long clips take longer to make, in proportion to their length.
+- How to reverse: remove the option from `_render_options`, the CLI and the page; `auto` is the old code path.
+
+## D-088: Speed items 3, 4 and 5 measured and not adopted (2026-12-30)
+- Decision: keep x264's own thread count, the system fontconfig, and one refine call per clip. SPEED_PLAN asks for at least 3 % on total time or on the first MP4.
+- x264 threads (item 3), 4-core VM, `long_talk`, 5 clips. Encodes alone, 4 at a time (2 runs each): default 15.6 s, 1 thread 15.6 s, 2 threads 14.2 s, 3 threads 14.7 s; same file size (within 0.05 %), SSIM of 2 threads against default >= 0.99999. In the full pipeline (4 runs each, alternating, means): all clips 37.4 -> 36.7 s (1.8 %), first MP4 19.2 -> 18.8 s (2.4 %). On 2 cores (`taskset`) the difference was within the noise.
+- libass startup (item 4): a 0.1 s render takes 42 ms without subtitles, 59 ms with, 54 ms when fontconfig sees only DejaVu. At most 5 ms per clip.
+- Batched refine (item 5), `small.en`, 5 clips of 29 s, 2 runs: all clips 9.5 and 9.8 s today, 9.0 and 8.6 s batched. But the first clip's words come after 3.2 s today and only with the whole batch then, and the text differed on 2 of 5 clips.
+- Not measured: the ARM server. If encoding turns out to dominate there, item 3 is the one to try again (`-threads 2` after `-crf` in `render.render_clip`).
+
+## D-087: The clip a visitor wants to download is made first (speed item 1, 2026-12-29)
+- Decision: a preview card has a "Download when ready" button while its MP4 is being made. The click is stored on the job (`options["wanted"]`), and `render_clips` asks for it about once a second. That clip's waiting tasks move to the front, its encode runs on the best clip's normal-priority thread, and whatever runs for other clips drops to nice 19. When the file is there, the page reloads and downloads it.
+- Why the priority drop: moving the clip to the front of the queue alone brought no measurable gain, since the encodes already running kept the CPU.
+- Measured (`long_talk`, 8 clips, 4 cores, asking for the last-ranked clip when the last preview appears; time from the click to its MP4): 33.6 and 39.5 s without, 18.1 and 20.0 s with (two runs each, alternating). From the same moment, the time until all clips are done is the same (34-40 s and 33-41 s).
+- Limits: a refine that is already running isn't interrupted. The drop to nice 19 lasts until the job ends (a normal user can't raise a priority again) and is Linux only; elsewhere only the order changes. The automatic download waits while a clip is playing, and works only in the tab where the button was clicked.
+- How to reverse: don't pass `wanted` in `jobs.run_job`, and remove the button.
+
+## D-086: Audio of YouTube/Twitch links is kept for repeat requests (L7, 2026-12-29)
+- Decision: `audio_cache.py` keeps a link's downloaded audio in `<cache_dir>/link_audio/`, keyed by site, video ID, length and audio format. The same video pasted again skips the download, and the transcript cache (D-035) then skips the transcription. Entries are hard links where possible. They expire like transcripts (the server's 24-h retention), hold at most `CLIPMAKER_LINK_CACHE_GB` (2) and are dropped first when the disk is nearly full. The janitor now also deletes expired transcripts, which so far only happened when a new one was saved.
+- Not cached, unlike the plan in SPEED_PLAN.md: the extraction (~4 s), because it holds signed URLs and because extracting again refuses videos that were removed or made private since. Also not YouTube's captions (about a second).
+- Most useful for Twitch, for YouTube videos without usable captions, and with a paid proxy (D-085).
+- Not tested on a real link; the tests use a stand-in for the download.
+- How to reverse: `CLIPMAKER_LINK_CACHE_GB=0`.
+
+## D-085: YouTube through a residential proxy, one address per link; clip-download sites rejected (2026-12-28)
+- Context: YouTube blocks the live server completely (H-007). The owner suggested using a site that downloads parts of YouTube videos.
+- Looked at (2026-12-28, prices from the services' own live listings): `lurkapi/youtube-video-clipper` on Apify: its README says $0.044 for a 60-s 1080p clip, but the price in force since 2026-06-22 is $0.30 per clip *second* ($18 a minute). `fractalai/youtube-video-clipper`: $1.50 per 1080p clip plus $0.09 per run. `nodexagent/youtube-video-cut-and-download`: all 43 runs of the last 30 days failed. Free sites: cobalt's docs say its hosted API isn't meant for other projects without permission and is protected against bots; others weren't checked one by one.
+- Decision: no such site. The same idea, letting an unblocked address do the download, is what a residential proxy does, for about $1-10 per GB (DataImpulse: $1/GB, $5 minimum, traffic doesn't expire). `CLIPMAKER_YTDLP_PROXY` existed already. New: it is used for YouTube only (Twitch isn't blocked, and the traffic is paid); `{session}` in it becomes a random ID per link, because YouTube's media URLs only work from the address that extracted them; a blocked address is swapped for another, up to 4 per link, without pauses; user names and passwords in proxy URLs are masked in yt-dlp's logged output.
+- Not tested yet: a real proxy service (nothing was bought).
+- How to reverse: unset `CLIPMAKER_YTDLP_PROXY`.
+
+## D-084: The virtual camera stands still and moves like an editor's (2026-12-28, owner request)
+- Decision: `reframe.camera_keys` holds the frame while the subject stays within 12 % of the crop width of its centre. After 0.5 s outside it, one eased move of 0.35-0.6 s, or a cut when the way is over 35 % of the crop. If a shot would need more than one move per 2.5 s, the subject is walking and the old smooth path is used for that shot. A subject about to leave the crop moves the camera at once.
+- Idea from the owner's old project (OLD_PROJECT_LESSONS.md, item 8); written anew for our 4 fps samples and keyframes.
+- Measured: share of clip time with a standing camera: podcast 0.06 → 0.38, Hebrew talk 0.04 → 0.87, quiet speakers 0.52 → 1.0; `wide_shot` unchanged (0.02: its face never stops moving). `face_inside_rate` unchanged on every fixture (0.993 on average). New metric `camera_still_share`.
+- How to reverse: `CLIPMAKER_CAMERA=follow`.
+
+## D-083: Every clip at -14 LUFS with one constant gain and a limiter (2026-12-28, owner request)
+- Decision: `loudness.py` measures the kept audio of a clip (EBU R128, 0.1-0.3 s for a 30-s range), and the render applies one gain (at most +20 dB) and a limiter at -1.5 dB. Edited clips get it too. The in-page preview still plays the source's own level.
+- Alternatives considered: one-pass `loudnorm` as in the old project (moves the level during the clip); two-pass `loudnorm` (can fall back to the same dynamic mode).
+- Measured: the worst clip per fixture was 5.9-7.7 dB from the target, now 1.2-2.7 dB (all on the quiet side: the limiter holds back espeak's sharp peaks). New metric `loudness_error_db`.
+- How to reverse: `CLIPMAKER_LOUDNESS=off`.
+
 ## D-082: One decode per clip for scene cuts and face sampling (speed item 2, 2026-12-28)
 - Decision: `reframe.scan_clip` runs one ffmpeg with `split`: one branch finds scene cuts, the other makes the frames the camera path is built from. Before, each decoded the same 1080p range.
 - Quality check: the cuts and the raw frames are identical (a test compares every frame on four fixtures, clip ranges and whole files). On `long_talk` all 5 clips keep the same start, text and crop path.

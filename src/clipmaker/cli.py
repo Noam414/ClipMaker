@@ -192,6 +192,9 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--max-clips", type=int, default=None,
                         help="most clips to make (default: by length, 5 up to 30 min, up to 15 for 4 h; "
                              "or CLIPMAKER_MAX_CLIPS)")
+    parser.add_argument("--clip-length", choices=("auto", "short", "medium", "long"), default="auto",
+                        help="short: 15-30 s, medium: 30-60 s, long: 60-90 s (default auto: 15-60 s); dead air "
+                             "is cut afterwards, so a clip can come out a little shorter")
     parser.add_argument("--thorough", action="store_true",
                         help="transcribe all the speech of inputs over an hour (slower; default: a quick "
                              "pre-scan keeps the best ~40%%; or CLIPMAKER_THOROUGH=1)")
@@ -208,10 +211,14 @@ def _process(argv: list[str]) -> int:
     parser.add_argument("--emoji", action="store_true", help="pop a matching symbol above key words")
     parser.add_argument("--no-title", action="store_true", help="no hook title card in the first 3 s")
     parser.add_argument("--no-progress-bar", action="store_true", help="no progress bar at the bottom")
+    parser.add_argument("--clean", action="store_true",
+                        help="mask strong swear words in the captions and silence them (English, Hebrew)")
     parser.add_argument("--no-zoom", action="store_true", help="no zoom punch-ins on strong key words")
     parser.add_argument("--static-crop", action="store_true", help="centre crop instead of following the speaker")
-    parser.add_argument("--layout", choices=("single", "split"), default="single",
-                        help="split: two people who don't fit one crop are shown in stacked panels")
+    parser.add_argument("--layout", choices=("single", "split", "fit", "gaming"), default="single",
+                        help="split: two people who don't fit one crop are shown in stacked panels; "
+                             "fit: the whole picture over a blurred background, for screens and slides; "
+                             "gaming: the streamer's facecam over the game")
     parser.add_argument("--aspect", choices=("9:16", "1:1", "16:9"), default="9:16",
                         help="output aspect ratio: 9:16 (1080x1920), 1:1 (1080x1080) or 16:9 (1920x1080)")
     brand_g = parser.add_argument_group("brand kit (D-036)")
@@ -281,9 +288,10 @@ def _process(argv: list[str]) -> int:
     def run(inputs: dict) -> dict:
         return run_pipeline(inputs.pop("input_path"), args.out, language=args.language,
                             transcribe=not args.no_transcribe, captions=not args.no_captions, max_clips=args.max_clips,
+                            clip_length=args.clip_length,
                             remove_dead_air=not args.keep_pauses, reframe=not args.static_crop,
                             caption_style=args.caption_style, keywords=not args.no_keywords,
-                            emoji=args.emoji, hook_title=not args.no_title,
+                            emoji=args.emoji, clean=args.clean, hook_title=not args.no_title,
                             progress_bar=not args.no_progress_bar, zoom=not args.no_zoom,
                             layout=args.layout, aspect=args.aspect, brand=brand,
                             thorough=args.thorough, refine=args.refine, **inputs)

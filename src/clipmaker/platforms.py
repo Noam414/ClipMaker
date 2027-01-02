@@ -9,7 +9,8 @@ environment and none is needed for the code to run:
   It needs the yt-dlp plugin `bgutil-ytdlp-pot-provider` installed next to yt-dlp.
 - `CLIPMAKER_YTDLP_COOKIES`: path to a Netscape-format cookies.txt exported from an
   account the owner controls. It is copied per run, because yt-dlp rewrites the file.
-- `CLIPMAKER_YTDLP_PROXY`: a proxy URL (`http://user:pass@host:port`, `socks5://…`).
+- `CLIPMAKER_YTDLP_PROXY`: a proxy URL (`http://user:pass@host:port`), for YouTube only. `{session}`
+  in it becomes a new ID per link, for services that pick the address by one (D-085).
 - `CLIPMAKER_YTDLP_JS_RUNTIME`: JavaScript runtime yt-dlp uses for YouTube's player
   challenges (`deno`, yt-dlp's default, or `node`).
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -108,11 +110,16 @@ def platform_link_ok(url: str) -> bool:
     return False
 
 
+SESSION = "{session}"
+PROXY_SESSIONS = 4  # addresses of the proxy service to try for one link
+
+
 @dataclass
 class YtdlpConfig:
     pot_url: str | None = None
     cookies_file: Path | None = None
     proxy: str | None = None
+    proxy_template: str | None = None  # `proxy` before its `{session}` was filled in
     js_runtime: str | None = None
     extractors: tuple[str, ...] = EXTRACTORS
     extra_args: list[str] = field(default_factory=list)
@@ -122,6 +129,26 @@ class YtdlpConfig:
     fallback_clients: str = "tv,web_embedded"
     retries: int = 2  # extra attempts after a transient failure (CLIPMAKER_YTDLP_RETRIES)
     retry_wait: float = 10.0  # seconds before the first retry; x3 for each next one
+
+    def for_link(self, url: str) -> "YtdlpConfig":
+        """The config for one link (D-085). Only YouTube blocks servers, so only YouTube goes
+        through the (paid) proxy. `{session}` in the proxy URL becomes an ID of this link's own,
+        so that the proxy service keeps one address for it: YouTube's media URLs only work from
+        the address that extracted them."""
+        if self.proxy and platform_of(url) not in (None, "youtube"):
+            return replace(self, proxy=None)
+        return self.new_session()
+
+    @property
+    def rotating(self) -> bool:
+        return SESSION in (self.proxy_template or "")
+
+    def new_session(self) -> "YtdlpConfig":
+        """The same config on another address of the proxy service, when it has any."""
+        template = self.proxy_template or self.proxy
+        if not template or SESSION not in template:
+            return self
+        return replace(self, proxy=template.replace(SESSION, secrets.token_hex(6)), proxy_template=template)
 
     @classmethod
     def from_env(cls, env=None) -> "YtdlpConfig":
@@ -158,7 +185,7 @@ def stderr_digest(stderr: str, limit: int = 3000) -> str:
     filled the whole tail and hid ffmpeg's own error lines and command line)."""
     keep = [ln for ln in stderr.splitlines()
             if ln.strip() and not ln.startswith("  ") and not ln.startswith("Traceback")]
-    text = "\n".join(keep)
+    text = re.sub(r"://[^/@\s]+@", "://***@", "\n".join(keep))  # a proxy's user name and password
     return text if len(text) <= limit else text[:limit // 3] + "\n…\n" + text[-(2 * limit) // 3:]
 
 
@@ -237,6 +264,7 @@ class LinkInfo:
     path: Path  # yt-dlp's info JSON; signed URLs, so it is only kept while the job runs
     data: dict
     clients: str | None = None  # the fallback YouTube clients, when the default ones were blocked
+    config: YtdlpConfig | None = None  # what extracted it; its URLs only work from the same address
 
 
 def _target(url: str, info: LinkInfo | None) -> list[str]:
@@ -271,12 +299,19 @@ def extract(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     import json
 
     max_seconds = limit_seconds(max_seconds)
-    config = config or YtdlpConfig.from_env()
+    config = (config or YtdlpConfig.from_env()).for_link(url)
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    with _cookies(config, dest_dir / ".extract.cookies.txt") as cookies:
-        proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies), "--skip-download",
-                           "-f", SECTION_FORMAT, "-J", "--", url], config, "Reading the link")
+    for attempt in range(PROXY_SESSIONS if config.rotating else 1):
+        if attempt:  # some of the service's addresses are blocked or slow too: take another
+            log.info("trying the link from another proxy address (%d of %d)", attempt + 1, PROXY_SESSIONS)
+            config = config.new_session()
+        runs = replace(config, retries=0) if config.rotating else config  # a new address beats waiting
+        with _cookies(config, dest_dir / ".extract.cookies.txt") as cookies:
+            proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies), "--skip-download",
+                               "-f", SECTION_FORMAT, "-J", "--", url], runs, "Reading the link")
+        if proc.returncode == 0 or not (is_transient(proc.stderr) or "proxy" in proc.stderr.lower()):
+            break
     try:
         data = json.loads(proc.stdout) if proc.returncode == 0 else None
     except ValueError:
@@ -294,13 +329,13 @@ def extract(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     path.touch(mode=0o600)
     path.write_text(proc.stdout, encoding="utf-8")
     used = next((a.split("player_client=", 1)[1] for a in proc.args if "youtube:player_client=" in a), None)
-    return LinkInfo(path, data, used)
+    return LinkInfo(path, data, used, config)
 
 
 def fetch_subtitles(info: LinkInfo, kind: str, key: str, dest_dir: Path,
                     config: YtdlpConfig | None = None) -> Path:
     """One caption track (`ytcaptions.pick_track`) of an extracted link as a json3 file."""
-    config = replace(config or YtdlpConfig.from_env(), retries=0)  # the audio path is the retry
+    config = replace(config or info.config or YtdlpConfig.from_env(), retries=0)  # the audio path is the retry
     dest_dir = Path(dest_dir)
     with _cookies(config, dest_dir / ".captions.cookies.txt") as cookies:
         proc = _run_ytdlp([sys.executable, "-m", "yt_dlp", *ytdlp_args(config, cookies), "--skip-download",
@@ -326,7 +361,7 @@ def fetch_audio(url: str, dest_dir: Path, config: YtdlpConfig | None = None,
     # printed at the pre_process stage, which runs before the match filter, so a rejection
     # can be told apart from "too long".
     match = "!is_live" if max_seconds == float("inf") else f"duration <=? {int(max_seconds)} & !is_live"
-    config = config or YtdlpConfig.from_env()
+    config = config or (info.config if info else None) or YtdlpConfig.from_env().for_link(url)
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     with _cookies(config, dest_dir / ".cookies.txt") as cookies:
@@ -385,7 +420,7 @@ def fetch_section(url: str, start: float, end: float, dest: Path, config: YtdlpC
     `start` in the source (checked by PSNR against a local cut, D-020). Without it yt-dlp
     copies from the previous keyframe and the offset would be unknown.
     """
-    config = config or YtdlpConfig.from_env()
+    config = config or (info.config if info else None) or YtdlpConfig.from_env().for_link(url)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with _cookies(config, dest.parent / f".{dest.stem}.cookies.txt") as cookies:
@@ -431,7 +466,7 @@ def copy_section(info: LinkInfo, start: float, end: float, dest: Path, config: Y
     shown (MP4 edit list). Every file is checked (`section_problem`; `audio` is the source's
     whole audio when the job has it). An HLS seek sometimes lands one segment late; then a
     slightly earlier start is tried. None = use `fetch_section`."""
-    config = config or YtdlpConfig.from_env()
+    config = config or info.config or YtdlpConfig.from_env()
     formats = _copy_formats(info)
     if not all(f.get("url") and f.get("protocol") in _COPY_PROTOCOLS for f in formats):
         return None
@@ -547,7 +582,7 @@ def section_source(url: str, dest_dir: Path, duration: float | None = None,
     both sides) and returns (local file, its start time in the source). With the link's
     `info` it is copied straight from the extracted URLs when possible (`copy_section`)."""
     dest_dir = Path(dest_dir)
-    config = config or YtdlpConfig.from_env()
+    config = config or (info.config if info else None) or YtdlpConfig.from_env().for_link(url)
 
     def source(clip: dict) -> tuple[Path, float]:
         a = max(0.0, float(clip["start"]) - pad)
@@ -593,6 +628,18 @@ def diagnose(config: YtdlpConfig | None = None) -> dict:
 
 
 def probe(url: str, config: YtdlpConfig | None = None, timeout: float = 120) -> dict:
+    """`_probe_once`, from up to PROXY_SESSIONS addresses of a proxy service, like `extract`."""
+    config = (config or YtdlpConfig.from_env()).for_link(url)
+    for attempt in range(PROXY_SESSIONS if config.rotating else 1):
+        report = _probe_once(url, config.new_session() if attempt else config, timeout)
+        if config.proxy:
+            report["proxy_addresses_tried"] = attempt + 1
+        if report["status"] == "ok":
+            break
+    return report
+
+
+def _probe_once(url: str, config: YtdlpConfig, timeout: float) -> dict:
     """Metadata-only check of one real platform link (`clipmaker platform-check --probe`):
     no media is downloaded. `status` is "ok", "bot_check", "rate_limited" or "error"; the
     nightly agent runs it on a public link to see whether its IP hits YouTube's bot check."""
@@ -600,7 +647,6 @@ def probe(url: str, config: YtdlpConfig | None = None, timeout: float = 120) -> 
     import tempfile
     import time
 
-    config = config or YtdlpConfig.from_env()
     report: dict = {"url": url, "status": "error", "seconds": None}
     with tempfile.TemporaryDirectory(prefix="clipmaker-probe-") as tmp:
         cookies_copy = None
