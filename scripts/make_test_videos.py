@@ -287,10 +287,10 @@ GAMING_CAM = (36, 780, 448, 252)  # x, y, w, h of the facecam's picture, inside 
 GAMING_FACE = (96, 124)
 
 
-def gaming_stream(name, out_dir, wav, duration, tmp, w=1920, h=1080):
+def gaming_stream(name, out_dir, wav, duration, tmp, w=1920, h=1080, leaves_at=None):
     """A game (a textured world that keeps moving, a health bar, a character with a face that
     walks around) with a small bordered facecam in the bottom-left corner. Returns the track of
-    the streamer's face."""
+    the streamer's face. From `leaves_at` (seconds) on, the facecam shows the empty room."""
     import cv2
     import numpy as np
 
@@ -315,7 +315,8 @@ def gaming_stream(name, out_dir, wav, duration, tmp, w=1920, h=1080):
         + "[g1]drawbox=x=760:y=1010:w=400:h=30:color=0x30C050:t=fill,"
         + f"drawbox=x={cx - 4}:y={cy - 4}:w={cw + 8}:h={ch + 8}:color=0xF0F0F0:t=fill[g2];"
         + f"[g2][1:v]overlay=x={cx}:y={cy}[g3];"
-        + f"[g3][2:v]overlay=x='{x0 - fw / 2}+12*sin(2*PI*t/6)':y='{y0 - fh / 2}+4*sin(2*PI*t/3)'[v]"
+        + f"[g3][2:v]overlay=x='{x0 - fw / 2}+12*sin(2*PI*t/6)':y='{y0 - fh / 2}+4*sin(2*PI*t/3)'"
+        + (f":enable='lt(t,{leaves_at})'" if leaves_at else "") + "[v]"
     )
     images = [a for p in ("world", "room", "streamer", "npc")
               for a in ("-loop", "1", "-framerate", str(FPS), "-t", str(duration), "-i", str(tmp / f"{p}.png"))]
@@ -325,6 +326,17 @@ def gaming_stream(name, out_dir, wav, duration, tmp, w=1920, h=1080):
          "-c:a", "aac", "-b:a", "96k", "-shortest", str(out_dir / f"{name}.mp4")])
     return face_track(duration, lambda t: x0 + 12 * math.sin(2 * math.pi * t / 6),
                       lambda t: y0 + 4 * math.sin(2 * math.pi * t / 3))
+
+
+def gaming_away(out, tmp):
+    """The gaming stream with a streamer who is gone for the second part (D-095). Not among the
+    main fixtures: only the "gaming" layout is measured on it."""
+    wav, dur, segs, dead = synth_speech(PODCAST_EN, "en-us", tmp)
+    leaves_at = round(dur * 0.45, 2)
+    gaming_stream("gaming_away", out, wav, dur, tmp, leaves_at=leaves_at)
+    return {"file": "gaming_away.mp4", "language": "en", "duration": dur, "width": 1920, "height": 1080,
+            "speech_segments": segs, "dead_air": dead, "leaves_at": leaves_at, "facecam_box": list(GAMING_CAM),
+            "notes": "Every clip in layout 'gaming' should show the facecam, also after the streamer left."}
 
 
 def scene_cuts(out_dir, text_ok):
@@ -655,6 +667,8 @@ def main() -> None:
             "notes": "Layout 'gaming' should show the facecam (and none of the game around it) on top "
                      "and the game below. The face of the character in the game is a decoy.",
         }
+
+        manifest["layout_fixtures"] = {"gaming_away": gaming_away(out, tmp)}
 
         # 5. Hard scene cuts, no speech.
         manifest["fixtures"]["scene_cuts"] = {"file": "scene_cuts.mp4", "language": None,

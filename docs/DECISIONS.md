@@ -12,6 +12,16 @@ Template:
 - How to reverse:
 ```
 
+## D-095: The facecam's place is remembered for the whole video (2027-01-02)
+- Decision: one `FacecamMemory` (`facecam.py`) per job, shared by its clips. A clip that finds the facecam with its frame adds it. A clip that doesn't (the face is hidden, turned away or gone) takes a known one. If none fits, 40 frames spread over the whole video are searched, once per job.
+- A remembered facecam is used only if its frame is on screen in that clip: every side that isn't the picture's own edge must be a steady line in the same place. So a clip with a full-screen camera or the game alone keeps the usual crop. A facecam whose frame was never found can't be checked, so it is not reused.
+- A remembered frame that is on screen also wins over a "face" without a frame, which may be a steady portrait in the game's display.
+- The clip's `facecam` is saved in clips.json, so re-rendering an edited clip gives the same layout.
+- Alternatives considered: always scanning first (costs every job the scan, also when each clip finds the facecam itself); reusing the place without the check (shows a random part of the picture after a scene switch).
+- Known limits: checked only on synthetic streams. YouTube/Twitch/HLS links have only the clips' sections on disk, so there is no whole video to search, and a clip can only use what an earlier-planned clip found. A scene switch inside a clip is still not handled (D-094).
+- Eval: `layout_fixtures.gaming_away` in the manifest, kept apart so the averages over the main fixtures stay comparable; `facecam_purity_away` = share of the top panel that is the facecam, over the clips after the streamer left.
+- How to reverse: call `find_facecam` directly in `reframe.plan_reframe`.
+
 ## D-094: Gaming layout: facecam on top, game below (2027-01-01)
 - Decision: `layout="gaming"` (web "Framing: Gaming", CLI `--layout gaming`, 9:16 only) stacks the streamer's facecam (1080x720) over the middle of the game (1080x1200). `facecam.py` finds the facecam per clip: a small face that stays in place, off centre, in at least 40 % of the samples. Its frame is the clearest rectangle of colour steps around the face that keep their sign over time: moving game textures average out, an overlay's border doesn't. With no frame found, the crop is 2.2 face heights tall around the face. The game crop moves up to 10 % of the width to keep the facecam from showing twice.
 - No facecam found: the usual single crop, following a real face only; skin-coloured blobs in a game are ignored.

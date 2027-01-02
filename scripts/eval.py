@@ -107,6 +107,21 @@ def _gaming_metrics(name: str, gt: dict) -> dict:
     return m
 
 
+def _facecam_memory_metrics(name: str, gt: dict) -> dict:
+    """D-095: the streamer leaves partway. Mean share of the top panel that is the facecam, over
+    the clips without the face (0 for one that lost the gaming layout), each planned on its own."""
+    from clipmaker.metrics import facecam_purity
+
+    out = RESULTS / "clips" / name
+    clips = run_pipeline(FIXTURES / gt["file"], out, language=gt.get("language"), layout="gaming")["clips"]
+    for c in clips:
+        contact_sheet(out / c["file"], RESULTS / "frames" / name / f"{c['id']}.png")
+    away = [c for c in clips if c["start"] >= gt["leaves_at"] - 0.5]
+    m = {"facecam_purity_away": facecam_purity(away, gt["facecam_box"]), "away_clips": len(away), "clips": len(clips)}
+    print(f"{name}: {json.dumps(m)}", flush=True)
+    return m
+
+
 PRESCAN_FIXTURE = "long_talk"
 CAPTIONS_FIXTURE = "long_talk"  # D-076
 REFINE_FIXTURE = "long_talk"  # D-050: refine pass measured on its 5 clips (no render)
@@ -298,7 +313,18 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             audio[name] = {"error": f"{type(exc).__name__}: {exc}"}
             print(f"{name} (audio): {audio[name]['error']}", flush=True)
+    layouts: dict[str, dict] = {}
+    for name, gt in manifest.get("layout_fixtures", {}).items():
+        if args.only and name not in args.only:
+            continue
+        try:
+            layouts[name] = _facecam_memory_metrics(name, gt)
+        except Exception as exc:
+            layouts[name] = {"error": f"{type(exc).__name__}: {exc}"}
+            print(f"{name}: {layouts[name]['error']}", flush=True)
     summary = aggregate(per_fixture)
+    if "facecam_purity_away" in layouts.get("gaming_away", {}):
+        summary["facecam_purity_away"] = layouts["gaming_away"]["facecam_purity_away"]
     if PRESCAN_FIXTURE in results and not (args.only and PRESCAN_FIXTURE not in args.only):
         try:
             scan = _prescan_metrics(manifest["fixtures"][PRESCAN_FIXTURE], results[PRESCAN_FIXTURE])
@@ -334,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                         "live_stray_lines": live["stray_lines"]})
     if "hot_cold" in audio and "error" not in audio["hot_cold"]:
         summary.update({k: audio["hot_cold"][k] for k in ("prescan_hot_recall", "prescan_hot_precision")})
-    summary["errors"] = summary.get("errors", 0) + sum(1 for r in audio.values() if "error" in r)
+    summary["errors"] = summary.get("errors", 0) + sum(1 for r in [*audio.values(), *layouts.values()] if "error" in r)
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_sha": _git_sha(),
@@ -343,6 +369,7 @@ def main(argv: list[str] | None = None) -> int:
         "summary": summary,
         "fixtures": per_fixture,
         "audio_fixtures": audio,
+        "layout_fixtures": layouts,
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "latest.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -351,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(RESULTS / "history.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     print("summary:", json.dumps(report["summary"]))
-    errors = [n for n, r in [*per_fixture.items(), *audio.items()] if r.get("error")]
+    errors = [n for n, r in [*per_fixture.items(), *audio.items(), *layouts.items()] if r.get("error")]
     return 1 if errors else 0
 
 

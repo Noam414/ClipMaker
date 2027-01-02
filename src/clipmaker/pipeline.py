@@ -338,6 +338,13 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
     spent: dict[str, dict] = {}
     raw = [{**s, "words": list(s["words"])} for s in segments]  # the fast words, for previews
 
+    facecams = None
+    if clip_options(opts)[0]["layout"] == "gaming":
+        from clipmaker.facecam import FacecamMemory
+
+        # sections mode has no whole video to look through: only what other clips found
+        facecams = FacecamMemory(None if video_source else input_path, info.duration)
+
     seg_lock = refiner.lock if refiner else threading.Lock()
     if located is not None:
         from clipmaker.refine import available
@@ -398,7 +405,7 @@ def render_clips(result: dict, input_path: Path, info, out_dir: Path, opts: dict
         else:
             cuts = detect_scene_cuts_in(src, [(clip["start"], clip["end"])], info.duration)
         t2 = time.perf_counter()
-        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts, sampled)
+        planned = plan_clip(clip, src, off, vinfo, cuts, getattr(local, "detector", None), opts, sampled, facecams)
         spent[clip["id"]] = {"scenes_seconds": round(t2 - t1, 3),
                              "reframe_seconds": round(time.perf_counter() - t2, 3)}
         if video_source:
@@ -635,16 +642,24 @@ def clip_options(opts: dict) -> tuple[dict, str, tuple[int, int]]:
 
 
 def plan_clip(clip: dict, src: Path, off: float, vinfo, clip_cuts: list[float], detector,
-              opts: dict, sampled: tuple | None = None) -> tuple:
-    """(centred crop, camera plan or None) of a clip; needs its start/end, not its words."""
+              opts: dict, sampled: tuple | None = None, facecams=None) -> tuple:
+    """(centred crop, camera plan or None) of a clip; needs its start/end, not its words.
+    `facecams`: the video's `FacecamMemory`; without one (an edited clip) it starts from the
+    facecam this clip had."""
     from clipmaker.reframe import plan_reframe
     from clipmaker.render import Crop, center_crop
 
     o, _, (out_w, out_h) = clip_options(opts)
+    if facecams is None and o["layout"] == "gaming":
+        from clipmaker.facecam import Facecam, FacecamMemory
+
+        facecams = FacecamMemory(None if "source_offset" in clip else src, vinfo.duration,
+                                 [Facecam.from_dict(clip["facecam"])] if clip.get("facecam") else None)
     crop = Crop(0, 0, vinfo.width, vinfo.height) if o["layout"] == "fit" \
         else center_crop(vinfo.width, vinfo.height, out_w, out_h)
     plan = plan_reframe(src, clip["start"] - off, clip["end"] - off, vinfo.width, vinfo.height, crop,
-                        [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled) if o["reframe"] else None
+                        [c - off for c in clip_cuts], detector, layout=o["layout"], sampled=sampled,
+                        facecams=facecams) if o["reframe"] else None
     return crop, plan
 
 
@@ -829,4 +844,6 @@ def render_clip_entry(clip: dict, src: Path, off: float, vinfo, all_words: list[
         clip["fit_box"] = [fit.x, fit.y, fit.w, fit.h]
     if split:
         clip["panel_tracks"] = panel_tracks(plan, off)
+    if plan and plan.facecam:
+        clip["facecam"] = plan.facecam.to_dict()
     return clip

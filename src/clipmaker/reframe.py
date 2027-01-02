@@ -494,6 +494,7 @@ class Reframe:
     panels: list["Reframe"] = field(default_factory=list)  # split screen: top to bottom
     out_h: int = OUT_H // 2          # of a panel: its height on the output frame
     name: str = "split"              # of the layout, when there are panels ("split" or "gaming")
+    facecam: object = None           # the `facecam.Facecam` of a "gaming" layout
 
     @property
     def layout(self) -> str:
@@ -580,13 +581,14 @@ def needs_detail(frames: list[np.ndarray], detector: FaceDetector | None, src_w:
 def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, base: Crop,
                  cuts: list[float] = (), detector: FaceDetector | None = None,
                  layout: str = "single", audio_speakers: bool = True,
-                 sampled: tuple | None = None) -> Reframe:
+                 sampled: tuple | None = None, facecams=None) -> Reframe:
     """Follow the subject inside [start, end); `base` is the centred crop window.
 
     `layout="split"`: if two people are found who don't fit one crop, show both in
     stacked panels (`Reframe.panels`); otherwise the usual single crop.
     `layout="gaming"` (D-094): the facecam over the game. Without a facecam, the single crop,
     which then only follows real faces (skin-coloured blobs in a game mean nothing).
+    `facecams`: the video's `facecam.FacecamMemory`, shared by its clips (D-095).
     `sampled`: this range's `sample_frames`, when `scan_clip` already has them."""
     axis = "x" if base.w < src_w else ("y" if base.h < src_h else "")
     if not axis:
@@ -600,10 +602,10 @@ def plan_reframe(src: Path, start: float, end: float, src_w: int, src_h: int, ba
         return Reframe(base, [(start, float(base.x if axis == "x" else base.y))], axis)
     faces = None
     if layout == "gaming" and axis == "x":
-        from clipmaker.facecam import find_facecam, gaming_plan
+        from clipmaker.facecam import FacecamMemory, gaming_plan
 
         faces = [detector.detect(f) if detector else [] for f in frames]
-        cam = find_facecam(frames, faces, scale, src_w, src_h)
+        cam = (facecams or FacecamMemory()).find(frames, faces, scale, src_w, src_h, detector)
         if cam:
             return gaming_plan(cam, src_w, src_h, start)
     frac = (base.w / src_w) if axis == "x" else (base.h / src_h)
